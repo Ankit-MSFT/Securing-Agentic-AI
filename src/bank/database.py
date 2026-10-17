@@ -26,6 +26,7 @@ from common.db_config import (
     AZURE_SQL_TENANT_ID,
     DB_BACKEND,
 )
+from common.trace import get_trace
 
 # Import Azure SQL adapter only if needed
 if DB_BACKEND == "azure_sql":
@@ -619,12 +620,15 @@ def get_agent_messages(
 
 def init_db() -> sqlite3.Connection:
     """Initialize database and return connection."""
+    trace = get_trace("db")
     conn = get_connection()
     if DB_BACKEND == "azure_sql":
         # The Azure SQL schema is owned by step_02_azure_sql/schema_and_seed.sql.
         # Fail at startup, not on the first tool call, if the database is unreachable.
+        trace.info("init backend=azure_sql database=%s", AZURE_SQL_DATABASE)
         conn.execute("SELECT 1").fetchone()
         return conn
+    trace.info("init backend=sqlite file=%s", DB_PATH.name)
     create_schema(conn)
     return conn
 

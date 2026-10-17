@@ -15,6 +15,14 @@ from mcp.server.auth.provider import AccessToken
 REQUIRED_SCOPE = "access_as_user"
 CREDIT_COMMITTEE_ROLE = "CreditCommittee"
 _logger = logging.getLogger(__name__)
+# Handled by common.trace when running locally; a no-op in the Function App
+# package, which does not ship common/.
+_trace = logging.getLogger("trace.mcp_auth")
+_trace.addHandler(logging.NullHandler())
+
+
+def _trace_reject(reason: str) -> None:
+    _trace.warning("token REJECTED: %s", " ".join(reason.split())[:160])
 
 
 class AuthorizationError(PermissionError):
@@ -91,6 +99,7 @@ class EntraTokenVerifier:
         try:
             claims = await asyncio.to_thread(self._decode, token)
         except Exception as error:
+            _trace_reject(f"validation failed: {type(error).__name__}")
             try:
                 unverified_claims = jwt.decode(
                     token, options={"verify_signature": False}
@@ -114,28 +123,21 @@ class EntraTokenVerifier:
 
         if claims.get("tid") != self.tenant_id:
             _logger.warning("Entra token rejected: tenant mismatch")
+            _trace_reject(f"tenant mismatch tid={claims.get('tid')}")
             return None
 
         scopes = str(claims.get("scp", "")).split()
         if REQUIRED_SCOPE not in scopes:
             _logger.warning("Entra token rejected: required scope is absent")
+            _trace_reject(f"required scope absent scp={claims.get('scp')}")
             return None
 
         client_id = claims.get("azp") or claims.get("appid")
         if not client_id:
             _logger.warning("Entra token rejected: client ID claim is absent")
+            _trace_reject("client id claim absent")
             return None
 
-        from common.trace import get_trace
-
-        get_trace("mcp_auth").info(
-            "token accepted tid=%s aud=%s appid=%s scp=%s roles=%s",
-            claims.get("tid"),
-            claims.get("aud"),
-            client_id,
-            claims.get("scp"),
-            claims.get("roles"),
-        )
         return AccessToken(
             token=token,
             client_id=client_id,

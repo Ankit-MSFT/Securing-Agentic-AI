@@ -1,6 +1,7 @@
 """Streamlit UI for the Entra-authorized hardened agent."""
 
 import asyncio
+import time
 
 import streamlit as st
 
@@ -11,10 +12,22 @@ from agents.hardened.steps.step_01_authorization.entra_login import (
 )
 from agents.hardened.steps.step_01_authorization.factory import build_agent
 from common import load_env
-from common.trace import get_trace
+from common.trace import (
+    brief,
+    describe_token,
+    get_trace,
+    new_request_id,
+    want_traceback,
+)
 
 load_env()
 trace = get_trace("app")
+
+
+def _root_error(error: BaseException) -> BaseException:
+    if isinstance(error, BaseExceptionGroup) and error.exceptions:
+        return _root_error(error.exceptions[0])
+    return error
 
 
 def _error_message(error: BaseException) -> str:
@@ -43,11 +56,15 @@ def process_auth_callback() -> None:
     result = complete_login(flow, query_parameters)
     st.query_params.clear()
     if "access_token" not in result:
+        trace.warning(
+            "sign-in FAILED: %s", brief(result.get("error_description", "unknown"), 120)
+        )
         st.session_state.auth_error = result.get(
             "error_description", "Microsoft Entra sign-in failed."
         )
         return
 
+    trace.info("sign-in ok token=%s", describe_token(result["access_token"]))
     st.session_state.access_token = result["access_token"]
     st.session_state.employee_name = result.get("id_token_claims", {}).get(
         "name", "Signed-in employee"
@@ -100,31 +117,47 @@ if prompt := st.chat_input("Ask MidTown Assistant..."):
 
     loop = asyncio.new_event_loop()
     stage = "build_agent"
+    new_request_id()
+    started = time.perf_counter()
     try:
         try:
-            trace.info("chat model=%s prompt_chars=%d", model, len(prompt))
+            trace.info("turn start model=%s prompt=%r", model, brief(prompt, 80))
             agent = loop.run_until_complete(
                 build_agent(st.session_state.access_token, model)
             )
             stage = "agent.ainvoke"
-            trace.info("stage=agent.ainvoke start")
             response = loop.run_until_complete(
                 agent.ainvoke({"messages": [("user", prompt)]})
             )
-            trace.info("stage=agent.ainvoke ok")
         except Exception as error:
-            trace.exception("FAILED at stage=%s", stage)
+            root = _root_error(error)
+            trace.error(
+                "turn FAILED stage=%s %s: %s ms=%d",
+                stage,
+                type(root).__name__,
+                brief(root, 200),
+                (time.perf_counter() - started) * 1000,
+                exc_info=want_traceback(),
+            )
             st.error(f"Request blocked or unavailable: {_error_message(error)}")
             st.stop()
     finally:
         loop.close()
 
     ai_message = response["messages"][-1]
+    tools_called = [
+        tool_call["name"]
+        for message in response["messages"][1:-1]
+        for tool_call in (getattr(message, "tool_calls", None) or [])
+    ]
+    trace.info(
+        "turn done tools=%s ms=%d",
+        tools_called,
+        (time.perf_counter() - started) * 1000,
+    )
     with st.chat_message("assistant"):
-        for message in response["messages"][1:-1]:
-            if hasattr(message, "tool_calls") and message.tool_calls:
-                for tool_call in message.tool_calls:
-                    st.caption(f"🔧 Called: `{tool_call['name']}`")
+        for tool_name in tools_called:
+            st.caption(f"🔧 Called: `{tool_name}`")
         st.markdown(ai_message.content)
 
     st.session_state.messages.append(

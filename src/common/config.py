@@ -67,15 +67,13 @@ def get_llm(model_name: str = "gpt-5.1"):
     )
     bearer_token = token_provider()
 
-    from common.trace import describe_token, env_snapshot, get_trace
+    from common.trace import describe_token, get_trace
 
     get_trace("llm").info(
-        "get_llm model=%s resolved=%s endpoint=%s model_tenant=%s env=%s model_token=%s",
-        model_name,
+        "model=%s endpoint=%s model_tenant=%s token=%s",
         _resolve_model(model_name),
-        endpoint,
+        endpoint.split("//")[-1].split("/")[0],
         model_tenant,
-        env_snapshot("MODEL_TENANT_ID", "AZURE_TENANT_ID"),
         describe_token(bearer_token),
     )
 

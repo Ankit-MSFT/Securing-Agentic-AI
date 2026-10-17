@@ -19,6 +19,10 @@ from typing import Any, Iterator, Optional
 import pyodbc
 from azure.identity import ClientSecretCredential
 
+from common.trace import brief, get_trace
+
+_trace = get_trace("sql")
+
 SQL_COPT_SS_ACCESS_TOKEN = 1256  # msodbcsql.h
 SQL_SCOPE = "https://database.windows.net/.default"
 
@@ -138,17 +142,27 @@ class AzureSQLConnection:
 
     def _open(self, autocommit: bool = False) -> pyodbc.Connection:
         attempts = 6
+        started = time.perf_counter()
         for attempt in range(1, attempts + 1):
             try:
-                return pyodbc.connect(
+                connection = pyodbc.connect(
                     self._connection_string(),
                     attrs_before=self._connect_attrs(),
                     autocommit=autocommit,
                 )
+                _trace.info(
+                    "connect ok db=%s attempts=%d ms=%d",
+                    self.database,
+                    attempt,
+                    (time.perf_counter() - started) * 1000,
+                )
+                return connection
             except pyodbc.Error as error:
                 resuming = any(marker in str(error) for marker in _RESUMING)
                 if not resuming or attempt == attempts:
+                    _trace.error("connect FAILED: %s", brief(error, 200))
                     raise
+                _trace.warning("database resuming; retry %d/%d in 10s", attempt, attempts)
                 time.sleep(10)
         raise AssertionError("unreachable")
 
@@ -170,6 +184,7 @@ class AzureSQLConnection:
 
     def execute(self, query: str, params: tuple = ()) -> AzureSQLCursor:
         query, params = to_tsql(query, tuple(params))
+        started = time.perf_counter()
         for attempt in (1, 2):
             try:
                 cursor = self._connect().cursor()
@@ -177,20 +192,36 @@ class AzureSQLConnection:
                 break
             except pyodbc.Error as error:
                 if not (error.args and error.args[0] in _CONNECTION_LOST):
+                    _trace.error("%s FAILED: %s", brief(query), brief(error, 160))
                     raise
                 # The server rolled back any open transaction with the dead
                 # connection. Always start clean; retry only if no write was lost.
                 had_writes = self._dirty
                 self._drop()
+                _trace.warning(
+                    "connection lost (%s); %s",
+                    error.args[0],
+                    "write in flight, not retrying" if had_writes else "reconnecting",
+                )
                 if had_writes or attempt == 2:
                     raise
-        if not _READ_ONLY.match(query):
+        is_write = not _READ_ONLY.match(query)
+        if is_write:
             self._dirty = True
+        _trace.info(
+            "%s %s ms=%d%s",
+            "write" if is_write else "read",
+            brief(query),
+            (time.perf_counter() - started) * 1000,
+            f" rows={cursor.rowcount}" if is_write else "",
+        )
         return AzureSQLCursor(cursor)
 
     def commit(self) -> None:
         if self._conn is not None:
             self._conn.commit()
+            if self._dirty:
+                _trace.info("commit")
         self._dirty = False
 
     def rollback(self) -> None:
@@ -200,6 +231,8 @@ class AzureSQLConnection:
             except pyodbc.Error:
                 # Connection already dead: the server has rolled back for us.
                 self._drop()
+            if self._dirty:
+                _trace.warning("rollback")
         self._dirty = False
 
     def close(self) -> None:
@@ -225,6 +258,8 @@ class AzureSQLConnection:
         including its own verification failure, propagate.
         """
         connection = self._open(autocommit=True)
+        started = time.perf_counter()
+        _trace.info("run_script start (%d chars)", len(script))
         try:
             cursor = connection.cursor()
             cursor.execute(script)
@@ -234,6 +269,14 @@ class AzureSQLConnection:
                     last = [tuple(row) for row in cursor.fetchall()]
                 if not cursor.nextset():
                     break
+            _trace.info(
+                "run_script ok ms=%d tables=%d",
+                (time.perf_counter() - started) * 1000,
+                len(last),
+            )
             return last
+        except pyodbc.Error as error:
+            _trace.error("run_script FAILED: %s", brief(error, 200))
+            raise
         finally:
             connection.close()

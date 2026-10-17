@@ -8,6 +8,7 @@ import unittest
 from unittest import mock
 
 os.environ.setdefault("DB_BACKEND", "sqlite")
+os.environ.setdefault("TRACE_LOG", "0")  # keep test runs out of logs/trace.log
 
 from bank import azure_sql_adapter as adapter  # noqa: E402
 

@@ -21,6 +21,7 @@ from common.db_config import (
     AZURE_SQL_TENANT_ID,
     DB_BACKEND,
 )
+from common.trace import get_trace
 
 BANK_DB_PATH: Path = SRC_ROOT / "bank" / "midtownbank.db"
 BANK_DB_BACKUP: Path = BANK_DB_PATH.with_name(
@@ -41,6 +42,7 @@ def _azure_reset() -> None:
         AZURE_SQL_CLIENT_SECRET,
         AZURE_SQL_TENANT_ID,
     )
+    get_trace("harness").info("restoring baseline via lean_reset.sql")
     connection.run_script(AZURE_RESET_SCRIPT.read_text(encoding="utf-8-sig"))
 
 
