@@ -130,6 +130,16 @@ class EntraTokenVerifier:
             _logger.warning("Entra token rejected: client ID claim is absent")
             return None
 
+        from common.trace import get_trace
+
+        get_trace("mcp_auth").info(
+            "token accepted tid=%s aud=%s appid=%s scp=%s roles=%s",
+            claims.get("tid"),
+            claims.get("aud"),
+            client_id,
+            claims.get("scp"),
+            claims.get("roles"),
+        )
         return AccessToken(
             token=token,
             client_id=client_id,

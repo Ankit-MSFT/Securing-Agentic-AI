@@ -35,7 +35,7 @@ In a second terminal, start the employee UI:
 
 ```powershell
 $env:PYTHONPATH = "src"
-.\.venv\Scripts\streamlit.exe run src\agents\hardened\steps\step_01_authorization\app.py
+.\.venv\Scripts\streamlit.exe run src\agents\hardened\steps\step_01_authorization\app.py --server.fileWatcherType none
 ```
 
 Open `http://localhost:8501`, sign in, and run Scenario 2B with a Teller user.

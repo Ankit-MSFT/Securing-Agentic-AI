@@ -10,6 +10,11 @@ from agents.hardened.steps.step_01_authorization.entra_login import (
     take_pending_flow,
 )
 from agents.hardened.steps.step_01_authorization.factory import build_agent
+from common import load_env
+from common.trace import get_trace
+
+load_env()
+trace = get_trace("app")
 
 
 def _error_message(error: BaseException) -> str:
@@ -94,15 +99,21 @@ if prompt := st.chat_input("Ask MidTown Assistant..."):
         st.markdown(prompt)
 
     loop = asyncio.new_event_loop()
+    stage = "build_agent"
     try:
         try:
+            trace.info("chat model=%s prompt_chars=%d", model, len(prompt))
             agent = loop.run_until_complete(
                 build_agent(st.session_state.access_token, model)
             )
+            stage = "agent.ainvoke"
+            trace.info("stage=agent.ainvoke start")
             response = loop.run_until_complete(
                 agent.ainvoke({"messages": [("user", prompt)]})
             )
+            trace.info("stage=agent.ainvoke ok")
         except Exception as error:
+            trace.exception("FAILED at stage=%s", stage)
             st.error(f"Request blocked or unavailable: {_error_message(error)}")
             st.stop()
     finally:

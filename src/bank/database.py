@@ -1,11 +1,11 @@
-"""MidTownBank — SQLite database schema and CRUD operations."""
+"""MidTownBank — Database abstraction supporting SQLite and Azure SQL."""
 
 import json
 import sqlite3
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Union
 
 from bank.models import (
     Account,
@@ -18,16 +18,26 @@ from bank.models import (
     LoanApplication,
     Transaction,
 )
+from common.db_config import DB_BACKEND, SQLITE_DB_PATH, AZURE_SQL_SERVER, AZURE_SQL_DATABASE, AZURE_SQL_USER
+
+# Import Azure SQL adapter only if needed
+if DB_BACKEND == "azure_sql":
+    from bank.azure_sql_adapter import AzureSQLConnection
 
 DB_PATH = Path(__file__).parent / "midtownbank.db"
 
 
-def get_connection() -> sqlite3.Connection:
-    """Get a SQLite connection with row factory enabled."""
-    conn = sqlite3.connect(str(DB_PATH))
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+def get_connection() -> Union[sqlite3.Connection, "AzureSQLConnection"]:
+    """Get a database connection (SQLite or Azure SQL based on config)."""
+    if DB_BACKEND == "azure_sql":
+        conn = AzureSQLConnection(AZURE_SQL_SERVER, AZURE_SQL_DATABASE, AZURE_SQL_USER)
+        return conn
+    else:
+        # SQLite (default)
+        conn = sqlite3.connect(str(DB_PATH))
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        return conn
 
 
 def create_schema(conn: sqlite3.Connection) -> None:
