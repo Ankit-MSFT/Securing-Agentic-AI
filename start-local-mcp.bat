@@ -1,7 +1,7 @@
 @echo off
 REM Start the local MCP server (Step 1 authorization, SQLite backend)
 REM
-REM Usage: start-step2-mcp.bat
+REM Usage: start-local-mcp.bat
 
 setlocal enabledelayedexpansion
 

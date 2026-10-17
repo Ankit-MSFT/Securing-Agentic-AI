@@ -17,10 +17,6 @@ CREDIT_COMMITTEE_ROLE = "CreditCommittee"
 _logger = logging.getLogger(__name__)
 
 
-class AuthenticationError(ValueError):
-    """The caller did not present a valid MidTownBank API access token."""
-
-
 class AuthorizationError(PermissionError):
     """The authenticated caller is not permitted to perform an operation."""
 

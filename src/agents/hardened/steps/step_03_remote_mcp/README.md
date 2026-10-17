@@ -66,8 +66,8 @@ From the repository root, using the existing Python 3.13 virtual environment:
 
 ```powershell
 $env:PYTHONPATH = "src"
-.\.venv\Scripts\python.exe -m pip install -r src\agents\hardened\steps\step_02_remote_mcp\requirements.txt
-.\.venv\Scripts\python.exe -m unittest agents.hardened.steps.step_02_remote_mcp.test_remote -v
+.\.venv\Scripts\python.exe -m pip install -r src\agents\hardened\steps\step_03_remote_mcp\requirements.txt
+.\.venv\Scripts\python.exe -m unittest agents.hardened.steps.step_03_remote_mcp.test_remote -v
 ```
 
 The Function dependencies are pinned separately from the existing agent/UI
@@ -126,7 +126,7 @@ selected cloud image contains Driver 18 before choosing its deployment plan.
 6. Generate the deployment directory from the repository root:
 
    ```powershell
-   .\src\agents\hardened\steps\step_02_remote_mcp\package.ps1
+   .\src\agents\hardened\steps\step_03_remote_mcp\package.ps1
    ```
 
    The ignored `.local-functions` output contains `function_app.py`, `host.json`,

@@ -10,9 +10,9 @@ if (Test-Path $destination) {
 $files = @(
     'agents/__init__.py',
     'agents/hardened/steps/step_01_authorization/auth.py',
-    'agents/hardened/steps/step_02_remote_mcp/__init__.py',
-    'agents/hardened/steps/step_02_remote_mcp/service.py',
-    'agents/hardened/steps/step_02_remote_mcp/sql_store.py',
+    'agents/hardened/steps/step_03_remote_mcp/__init__.py',
+    'agents/hardened/steps/step_03_remote_mcp/service.py',
+    'agents/hardened/steps/step_03_remote_mcp/sql_store.py',
     'bank/__init__.py',
     'bank/models.py'
 )

@@ -2,10 +2,10 @@
 REM Start the Streamlit UI against the local MCP server (SQLite backend)
 REM
 REM Prerequisites:
-REM   - Local MCP server is running on localhost:8000 (start-step2-mcp.bat)
+REM   - Local MCP server is running on localhost:8000 (start-local-mcp.bat)
 REM   - Signed in with Entra (via Streamlit OAuth)
 REM
-REM Usage: start-step2-ui.bat
+REM Usage: start-local-ui.bat
 
 setlocal enabledelayedexpansion
 

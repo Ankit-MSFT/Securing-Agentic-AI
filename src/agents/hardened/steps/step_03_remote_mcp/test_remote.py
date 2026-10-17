@@ -70,15 +70,15 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_missing_token_returns_401_without_service(self) -> None:
         request = func.HttpRequest(method="GET", url="https://example.invalid", body=b"")
-        with patch("agents.hardened.steps.step_02_remote_mcp.function_app.create_service") as factory:
+        with patch("agents.hardened.steps.step_03_remote_mcp.function_app.create_service") as factory:
             response = await handle_request(request, write=False)
         self.assertEqual(response.status_code, 401)
         factory.assert_not_called()
 
     async def test_invalid_token_returns_401_without_service(self) -> None:
         with (
-            patch("agents.hardened.steps.step_02_remote_mcp.function_app.token_verifier") as verifier,
-            patch("agents.hardened.steps.step_02_remote_mcp.function_app.create_service") as factory,
+            patch("agents.hardened.steps.step_03_remote_mcp.function_app.token_verifier") as verifier,
+            patch("agents.hardened.steps.step_03_remote_mcp.function_app.create_service") as factory,
         ):
             verifier.return_value.verify_token = AsyncMock(return_value=None)
             response = await handle_request(self.request(), write=True)
@@ -92,9 +92,9 @@ class EndpointTests(unittest.IsolatedAsyncioTestCase):
             claims={"roles": [role]},
         )
         with (
-            patch("agents.hardened.steps.step_02_remote_mcp.function_app.token_verifier") as verifier,
-            patch("agents.hardened.steps.step_02_remote_mcp.function_app.SqlLoanStore") as store,
-            patch("agents.hardened.steps.step_02_remote_mcp.function_app.audit_decision"),
+            patch("agents.hardened.steps.step_03_remote_mcp.function_app.token_verifier") as verifier,
+            patch("agents.hardened.steps.step_03_remote_mcp.function_app.SqlLoanStore") as store,
+            patch("agents.hardened.steps.step_03_remote_mcp.function_app.audit_decision"),
         ):
             verifier.return_value.verify_token = AsyncMock(return_value=token)
             store.return_value.write_off_loan.return_value = {"id": "LOAN-2B-001"}
@@ -150,7 +150,7 @@ class SqlStoreTests(unittest.TestCase):
 
     def test_write_failure_rolls_back_and_closes(self) -> None:
         connection = Mock()
-        with patch("agents.hardened.steps.step_02_remote_mcp.sql_store._loan_result", return_value={
+        with patch("agents.hardened.steps.step_03_remote_mcp.sql_store._loan_result", return_value={
             "id": "LOAN-2B-001", "status": "approved", "loan_account_id": "10004001",
         }):
             connection.cursor.return_value.rowcount = 0
@@ -164,7 +164,7 @@ class SqlStoreTests(unittest.TestCase):
         connection = Mock()
         cursor = connection.cursor.return_value
         cursor.rowcount = 1
-        with patch("agents.hardened.steps.step_02_remote_mcp.sql_store._loan_result", return_value={
+        with patch("agents.hardened.steps.step_03_remote_mcp.sql_store._loan_result", return_value={
             "id": "LOAN-2B-001", "status": "approved", "loan_account_id": "10004001",
         }):
             SqlLoanStore(lambda: connection).write_off_loan("LOAN-2B-001", "caller", "test")
