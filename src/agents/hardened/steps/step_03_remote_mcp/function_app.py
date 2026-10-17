@@ -16,8 +16,8 @@ from agents.hardened.steps.step_01_authorization.auth import (
     EntraPrincipal,
     EntraTokenVerifier,
 )
-from agents.hardened.steps.step_02_remote_mcp.service import LoanService
-from agents.hardened.steps.step_02_remote_mcp.sql_store import (
+from agents.hardened.steps.step_03_remote_mcp.service import LoanService
+from agents.hardened.steps.step_03_remote_mcp.sql_store import (
     LoanStateConflict,
     SqlLoanStore,
 )

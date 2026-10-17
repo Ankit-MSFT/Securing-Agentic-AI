@@ -13,9 +13,9 @@ from agents.hardened.steps.step_01_authorization.auth import (
     AuthorizationError,
     EntraPrincipal,
 )
-from agents.hardened.steps.step_02_remote_mcp.service import LoanService
-from agents.hardened.steps.step_02_remote_mcp.function_app import handle_request
-from agents.hardened.steps.step_02_remote_mcp.sql_store import LoanStateConflict, SqlLoanStore
+from agents.hardened.steps.step_03_remote_mcp.service import LoanService
+from agents.hardened.steps.step_03_remote_mcp.function_app import handle_request
+from agents.hardened.steps.step_03_remote_mcp.sql_store import LoanStateConflict, SqlLoanStore
 
 
 def principal(role: str) -> EntraPrincipal:
