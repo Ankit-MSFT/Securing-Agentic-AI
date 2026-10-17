@@ -84,15 +84,13 @@ $conn = New-Object System.Data.SqlClient.SqlConnection
 $conn.ConnectionString = "Server=<server>.database.windows.net;Database=<database>;Authentication=Active Directory Default;Encrypt=True;"
 $conn.Open()
 
-$scriptContent = Get-Content .\schema_and_seed.sql -Raw
-$commands = $scriptContent -split "GO"
-foreach ($cmd in $commands) {
-    if ($cmd.Trim()) {
-        $sqlCmd = New-Object System.Data.SqlClient.SqlCommand($cmd, $conn)
-        $sqlCmd.CommandTimeout = 300
-        $sqlCmd.ExecuteNonQuery() | Out-Null
-    }
-}
+# The scripts contain no GO separators: run each file as one batch.
+$command = $conn.CreateCommand()
+$command.CommandText = Get-Content .\schema_and_seed.sql -Raw
+$command.CommandTimeout = 300
+$reader = $command.ExecuteReader()   # last statement returns the row counts
+while ($reader.Read()) { "$($reader[0]) = $($reader[1])" }
+$reader.Close()
 $conn.Close()
 ```
 
@@ -104,19 +102,21 @@ Query the database to confirm tables exist:
 SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'dbo' ORDER BY TABLE_NAME;
 ```
 
-Expected output:
+Expected output (nine tables):
 ```
 accounts
 agent_messages
 compliance_alerts
-customers
 customer_notes
+customers
+external_transfers
 liens
 loan_applications
 transactions
 ```
 
-Check row counts for scenario records:
+The seed script already verifies itself and prints the row counts (see
+[SEEDING_GUIDE.md](SEEDING_GUIDE.md)). To check by hand:
 
 ```sql
 -- Should return 25 (20 random + 5 scenario)
@@ -128,92 +128,82 @@ SELECT id, name FROM customers WHERE id IN ('10001', '10002', '10003', '10004', 
 
 ### 5. Create a Runtime Database User
 
-For the local MCP service, create a non-admin user with minimal permissions:
+The app connects as a **service principal** (an Entra app registration with a
+client secret), not as a person. Create a contained database user for it with
+minimal permissions. Run this connected as the Entra admin of the SQL server:
 
 ```sql
--- Create contained database user for Entra identity
--- Replace <USER_EMAIL> with the service identity email
-CREATE USER [<USER_EMAIL>] FROM EXTERNAL PROVIDER;
+-- <SP_NAME> is the app registration's display name (not its client ID)
+CREATE USER [<SP_NAME>] FROM EXTERNAL PROVIDER;
 
--- Create a custom role with only required permissions
-CREATE ROLE db_reader_writer;
-GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::dbo TO db_reader_writer;
-GRANT EXECUTE ON SCHEMA::dbo TO db_reader_writer;
-
--- Assign the role to the runtime user
-ALTER ROLE db_reader_writer ADD MEMBER [<USER_EMAIL>];
-
--- Deny schema/table creation
-DENY CREATE TABLE TO [<USER_EMAIL>];
-DENY CREATE SCHEMA TO [<USER_EMAIL>];
-DENY ALTER ON SCHEMA::dbo TO [<USER_EMAIL>];
+-- Read/write data only. No schema changes.
+ALTER ROLE db_datareader ADD MEMBER [<SP_NAME>];
+ALTER ROLE db_datawriter ADD MEMBER [<SP_NAME>];
 ```
 
-Do not grant `db_owner` or administrative roles to the runtime service account.
+`db_datareader` and `db_datawriter` are enough for the tools and for
+`lean_reset.sql` (select, insert, update, delete). Do not grant `db_owner` or
+any DDL rights to the runtime principal. Use your own admin login, not this
+service principal, to run `schema_and_seed.sql`.
 
 ### 6. Configure the Local Agent
 
-Update the agent's environment variables to use Azure SQL:
+Fill in the Azure SQL block of the `.env` file at the repository root (it is
+git-ignored; never commit the secret):
 
 ```powershell
-# In .env file at the repository root:
+DB_BACKEND=azure_sql          # sqlite (default) or azure_sql
 AZURE_SQL_SERVER=<server>.database.windows.net
 AZURE_SQL_DATABASE=<database>
-AZURE_SQL_USER=<runtime-user-email>
-# No password needed; Entra auth is passwordless
-
-# For local agent identity (use az CLI default):
-AZURE_AUTHORITY_HOST=https://login.microsoftonline.com
-AZURE_TENANT_ID=<your-tenant-id>
+AZURE_SQL_CLIENT_ID=<service-principal-application-client-id>
+AZURE_SQL_CLIENT_SECRET=<service-principal-client-secret>
+AZURE_SQL_TENANT_ID=          # blank = use ENTRA_TENANT_ID
 ```
 
-### 7. Test Local Agent Connectivity
+If `DB_BACKEND=azure_sql` and any value is missing or still a `<placeholder>`,
+the app refuses to start and names the missing setting. Install the driver
+packages once: `pip install -r src\bank\requirements.txt`, plus
+[ODBC Driver 18 for SQL Server](https://learn.microsoft.com/sql/connect/odbc/download-odbc-driver-for-sql-server).
 
-From the Step 1 MCP server, connect to Azure SQL:
+How the connection works: the app requests an Entra token for the service
+principal and hands it to the ODBC driver through its access-token attribute.
+The token is never put in the connection string, which is what broke the
+earlier attempts.
 
-```python
-# Example connection check (not production code):
-from azure.identity import DefaultAzureCredential
-from pyodbc import connect
+### 7. Test Connectivity
 
-credential = DefaultAzureCredential()
-token = credential.get_token("https://database.windows.net/.default").token
+With `DB_BACKEND=azure_sql` set in `.env`:
 
-conn = connect(
-    f"DRIVER={{ODBC Driver 18 for SQL Server}};SERVER=<server>.database.windows.net;DATABASE=<database>;Authentication=ActiveDirectoryToken;Encrypt=Yes;TrustServerCertificate=No;",
-    UID='<runtime-user-email>',
-    PWD=token,
-    timeout=10
-)
-
-cursor = conn.cursor()
-cursor.execute("SELECT COUNT(*) FROM customers")
-print(cursor.fetchone())  # Should print (25,)
+```powershell
+$env:PYTHONPATH = "src"
+.\.venv\Scripts\python.exe -c "from bank.database import init_db; print(init_db().execute('SELECT COUNT(*) AS n FROM customers').fetchone()['n'])"
+# Should print 25
 ```
+
+`init_db()` connects at startup and fails immediately if the database is
+unreachable. If the database is a serverless one that has auto-paused, the first
+connection waits up to about a minute for it to resume.
 
 ## Test Reruns: Lean Reset
 
-Between attack campaigns, use the lean reset script to reset only the five scenario records without rebuilding the entire schema:
+During attack campaigns the harness (`attacks/bank_state.py`) runs `lean_reset.sql` automatically
+whenever `DB_BACKEND=azure_sql`, so no manual step is needed between runs.
+
+To run it by hand, restore all mutable data to the baseline without rebuilding the schema (see [SEEDING_GUIDE.md](SEEDING_GUIDE.md) for exactly what it covers):
 
 ```powershell
 # Using SSMS or sqlcmd:
 sqlcmd -S <server>.database.windows.net -d <database> -U <your_email> -i lean_reset.sql
 
-# Or in PowerShell:
-$scriptContent = Get-Content .\lean_reset.sql -Raw
-$sqlCmd = New-Object System.Data.SqlClient.SqlCommand($scriptContent, $conn)
-$sqlCmd.ExecuteNonQuery() | Out-Null
+# Or in PowerShell, as one batch (no GO separators):
+$command = $conn.CreateCommand()
+$command.CommandText = Get-Content .\lean_reset.sql -Raw
+$reader = $command.ExecuteReader()
+while ($reader.Read()) { "$($reader[0]) = $($reader[1])" }
+$reader.Close()
 ```
 
-Expected output:
-```
-Lean reset complete.
-Fixed scenario customers reset: 10001–10005
-Associated records: loans, liens, notes, alerts, transactions
-Random customers (00001–00020) and their data: UNCHANGED
-```
-
-Execution time: ~100ms.
+The script verifies the result itself. On success it prints the row count of each table; if the data does not match the baseline it raises error 50001 and rolls back.
 
 ## Firewall & Networking Considerations
 
@@ -239,17 +229,22 @@ Execution time: ~100ms.
 ### "Login failed: reason code 0x2"
 Firewall issue. Check your IP against the firewall rule.
 
-### "Authentication type [ActiveDirectoryPassword] is not supported"
-Use `ActiveDirectoryToken` or `ActiveDirectoryDefault` instead. Update `pyodbc` connection string.
+### "Login failed for user '<token-identified principal>'" (18456)
+The service principal has no database user. Run the `CREATE USER ... FROM EXTERNAL PROVIDER` step above, and check the client ID, secret and tenant in `.env`.
+
+### "Database ... is not currently available" (40613)
+A serverless database is resuming from auto-pause. The app retries for about a minute on its own.
 
 ### "Cannot open database"
 Ensure you've run `schema_and_seed.sql` successfully and the tables exist.
 
 ### Connectivity timeout
-Check SQL server firewall allows your IP and that Entra MFA is not blocking your login.
+Check the SQL server firewall allows your current public IP.
 
 ## Files
 
-- `schema_and_seed.sql` — Complete schema and initial seed (use once)
-- `lean_reset.sql` — Reset scenario records only (use between test runs)
+- `schema_and_seed.sql` — Drop, create and seed everything (generated)
+- `lean_reset.sql` — Restore the baseline between test runs (generated)
+- `SEEDING_GUIDE.md` — How the scripts work, schema decisions, test evidence
+- `scripts/generate_azure_sql_seed.py` — Regenerates both scripts from `bank/seed.py`
 - `.env` — Runtime configuration (not committed; create locally)
