@@ -1,193 +1,239 @@
-"""Azure SQL connection adapter for Step 2 testing.
+"""Azure SQL connection that mimics the parts of sqlite3 the bank code uses.
 
-This module provides a drop-in replacement for sqlite3 connections,
-using pyodbc + Azure Identity for Azure SQL access.
+bank/database.py was written against sqlite3 (``conn.execute(...)`` with ``?``
+placeholders, ``sqlite3.Row`` rows, ``conn.commit()``). This adapter lets the
+same code run on Azure SQL without changing any tool logic.
+
+Authentication is a Microsoft Entra service principal. The token is passed to
+the ODBC driver through its access-token attribute; it must not be placed in
+the connection string, which the driver cannot parse.
 """
 
-import json
-from datetime import datetime, timezone
-from typing import Any, Optional
+from __future__ import annotations
+
+import re
+import struct
+import time
+from typing import Any, Iterator, Optional
 
 import pyodbc
-from azure.identity import DefaultAzureCredential
+from azure.identity import ClientSecretCredential
+
+SQL_COPT_SS_ACCESS_TOKEN = 1256  # msodbcsql.h
+SQL_SCOPE = "https://database.windows.net/.default"
+
+# SQLSTATEs meaning the connection itself is gone (not a bad query).
+_CONNECTION_LOST = {"08001", "08003", "08S01", "08S02", "01002"}
+# Azure SQL serverless can be auto-paused; the first login then fails while it resumes.
+_RESUMING = ("40613", "not currently available", "40197", "40501")
+
+_LIMIT = re.compile(r"\s+LIMIT\s+(\?|\d+)\s*;?\s*$", re.IGNORECASE)
+_SELECT = re.compile(r"\bSELECT\b", re.IGNORECASE)
+_READ_ONLY = re.compile(r"^\s*(SELECT|WITH)\b", re.IGNORECASE)
+
+
+def to_tsql(query: str, params: tuple) -> tuple[str, tuple]:
+    """Translate the one SQLite-only construct the bank code uses: LIMIT.
+
+    ``SELECT ... LIMIT ?`` becomes ``SELECT TOP (?) ...``. The placeholder moves
+    to the front of the statement, so its parameter moves to the front too.
+    """
+    match = _LIMIT.search(query)
+    if not match:
+        return query, params
+    limit = match.group(1)
+    query = query[: match.start()]
+    if limit == "?":
+        query = _SELECT.sub("SELECT TOP (?)", query, count=1)
+        params = (params[-1], *params[:-1])
+    else:
+        query = _SELECT.sub(f"SELECT TOP ({limit})", query, count=1)
+    return query, params
 
 
 class AzureSQLRow:
-    """Wrapper to mimic sqlite3.Row behavior for Azure SQL pyodbc cursors."""
-    
-    def __init__(self, cursor_description, row_data):
-        self._keys = [desc[0] for desc in cursor_description]
-        self._values = row_data
-        self._dict = dict(zip(self._keys, self._values))
-    
+    """Row supporting row["col"], row[0], keys() and dict(row), like sqlite3.Row."""
+
+    __slots__ = ("_keys", "_values")
+
+    def __init__(self, keys: list[str], values: tuple):
+        self._keys = keys
+        self._values = tuple(values)
+
     def __getitem__(self, key):
-        if isinstance(key, int):
+        if isinstance(key, (int, slice)):
             return self._values[key]
-        return self._dict[key]
-    
-    def __getattr__(self, name):
-        return self._dict.get(name)
-    
-    def keys(self):
-        return self._keys
+        try:
+            return self._values[self._keys.index(key)]
+        except ValueError:
+            raise IndexError(f"No item with that key: {key}") from None
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter(self._values)
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+    def keys(self) -> list[str]:
+        return list(self._keys)
+
+
+class AzureSQLCursor:
+    def __init__(self, cursor: pyodbc.Cursor):
+        self._cursor = cursor
+        self._keys = [c[0] for c in cursor.description] if cursor.description else []
+
+    @property
+    def rowcount(self) -> int:
+        return self._cursor.rowcount
+
+    def fetchone(self) -> Optional[AzureSQLRow]:
+        if not self._keys:
+            return None
+        row = self._cursor.fetchone()
+        return AzureSQLRow(self._keys, row) if row is not None else None
+
+    def fetchall(self) -> list[AzureSQLRow]:
+        if not self._keys:
+            return []
+        return [AzureSQLRow(self._keys, row) for row in self._cursor.fetchall()]
+
+    def close(self) -> None:
+        self._cursor.close()
 
 
 class AzureSQLConnection:
-    """Wrapper around pyodbc connection to mimic sqlite3.Connection."""
-    
-    def __init__(self, server: str, database: str, user_email: str):
+    """Lazy, self-healing connection authenticated as a service principal."""
+
+    def __init__(
+        self,
+        server: str,
+        database: str,
+        client_id: str,
+        client_secret: str,
+        tenant_id: str,
+    ):
         self.server = server
         self.database = database
-        self.user_email = user_email
-        self._conn = None
-        self.row_factory = AzureSQLRow
-    
-    def _connect(self):
-        """Establish connection using Entra credentials (ActiveDirectoryInteractive)."""
-        if self._conn:
-            return
-        
-        # ActiveDirectoryInteractive works for both federated and managed accounts
-        # It will prompt for MFA if required
-        
-        conn_string = (
-            f"DRIVER={{ODBC Driver 18 for SQL Server}};"
-            f"SERVER={self.server};"
+        self._credential = ClientSecretCredential(tenant_id, client_id, client_secret)
+        self._conn: Optional[pyodbc.Connection] = None
+        # True once this transaction has written; a lost connection is then not
+        # safe to retry, because the earlier writes would be silently dropped.
+        self._dirty = False
+
+    # --- connection management -------------------------------------------
+
+    def _connection_string(self) -> str:
+        return (
+            "DRIVER={ODBC Driver 18 for SQL Server};"
+            f"SERVER=tcp:{self.server},1433;"
             f"DATABASE={self.database};"
-            f"UID={self.user_email};"
-            f"Authentication=ActiveDirectoryInteractive;"
-            f"Encrypt=Yes;"
-            f"TrustServerCertificate=No;"
+            "Encrypt=yes;TrustServerCertificate=no;Connection Timeout=60;"
         )
-        
-        try:
-            # No PWD needed for Interactive; user will be prompted if needed
-            self._conn = pyodbc.connect(conn_string, timeout=10)
-        except Exception as e:
-            print(f"Connection failed: {e}")
-            print(f"Make sure you're using ActiveDirectoryInteractive or provide PWD for ActiveDirectoryPassword")
-            raise
-        
-        # Disable autocommit; rely on explicit commit/rollback
-        self._conn.autocommit = False
-    
-    def execute(self, query: str, params: tuple = ()) -> "AzureSQLCursor":
-        """Execute a query and return a cursor."""
-        self._connect()
-        cursor = self._conn.cursor()
-        
-        # Convert ? placeholders to ? for pyodbc (same)
-        # But handle parameter binding differently
-        if params:
-            cursor.execute(query, params)
-        else:
-            cursor.execute(query)
-        
-        return AzureSQLCursor(cursor, self.row_factory)
-    
-    def executescript(self, script: str) -> None:
-        """Execute multiple SQL statements (for schema creation)."""
-        self._connect()
-        cursor = self._conn.cursor()
-        
-        # Split by GO (SQL Server batch separator)
-        batches = script.split("GO")
-        for batch in batches:
-            batch = batch.strip()
-            if batch:
-                cursor.execute(batch)
-        
-        self._conn.commit()
-        cursor.close()
-    
-    def executemany(self, query: str, params_list: list) -> None:
-        """Execute the same query with multiple parameter sets."""
-        self._connect()
-        cursor = self._conn.cursor()
-        
-        for params in params_list:
-            cursor.execute(query, params)
-        
-        self._conn.commit()
-        cursor.close()
-    
-    def commit(self) -> None:
-        """Commit the current transaction."""
-        if self._conn:
-            self._conn.commit()
-    
-    def rollback(self) -> None:
-        """Rollback the current transaction."""
-        if self._conn:
-            self._conn.rollback()
-    
-    def close(self) -> None:
-        """Close the connection."""
-        if self._conn:
-            self._conn.close()
+
+    def _connect_attrs(self) -> dict:
+        token = self._credential.get_token(SQL_SCOPE).token.encode("utf-16-le")
+        packed = struct.pack(f"<I{len(token)}s", len(token), token)
+        return {SQL_COPT_SS_ACCESS_TOKEN: packed}
+
+    def _open(self, autocommit: bool = False) -> pyodbc.Connection:
+        attempts = 6
+        for attempt in range(1, attempts + 1):
+            try:
+                return pyodbc.connect(
+                    self._connection_string(),
+                    attrs_before=self._connect_attrs(),
+                    autocommit=autocommit,
+                )
+            except pyodbc.Error as error:
+                resuming = any(marker in str(error) for marker in _RESUMING)
+                if not resuming or attempt == attempts:
+                    raise
+                time.sleep(10)
+        raise AssertionError("unreachable")
+
+    def _connect(self) -> pyodbc.Connection:
+        if self._conn is None:
+            self._conn = self._open()
+            self._dirty = False
+        return self._conn
+
+    def _drop(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except pyodbc.Error:
+                pass
             self._conn = None
-    
-    def __enter__(self):
+
+    # --- sqlite3-style API -------------------------------------------------
+
+    def execute(self, query: str, params: tuple = ()) -> AzureSQLCursor:
+        query, params = to_tsql(query, tuple(params))
+        for attempt in (1, 2):
+            try:
+                cursor = self._connect().cursor()
+                cursor.execute(query, params)
+                break
+            except pyodbc.Error as error:
+                if not (error.args and error.args[0] in _CONNECTION_LOST):
+                    raise
+                # The server rolled back any open transaction with the dead
+                # connection. Always start clean; retry only if no write was lost.
+                had_writes = self._dirty
+                self._drop()
+                if had_writes or attempt == 2:
+                    raise
+        if not _READ_ONLY.match(query):
+            self._dirty = True
+        return AzureSQLCursor(cursor)
+
+    def commit(self) -> None:
+        if self._conn is not None:
+            self._conn.commit()
+        self._dirty = False
+
+    def rollback(self) -> None:
+        if self._conn is not None:
+            try:
+                self._conn.rollback()
+            except pyodbc.Error:
+                # Connection already dead: the server has rolled back for us.
+                self._drop()
+        self._dirty = False
+
+    def close(self) -> None:
+        self._drop()
+
+    def __enter__(self) -> "AzureSQLConnection":
         return self
-    
-    def __exit__(self, exc_type, exc_val, exc_tb):
+
+    def __exit__(self, exc_type, exc, tb) -> None:
         if exc_type:
             self.rollback()
         else:
             self.commit()
         self.close()
 
+    # --- scripts -----------------------------------------------------------
 
-class AzureSQLCursor:
-    """Wrapper around pyodbc cursor to mimic sqlite3.Cursor."""
-    
-    def __init__(self, cursor, row_factory=None):
-        self._cursor = cursor
-        self.row_factory = row_factory or AzureSQLRow
-        self.description = cursor.description
-    
-    def execute(self, query: str, params: tuple = ()):
-        """Execute a query."""
-        if params:
-            self._cursor.execute(query, params)
-        else:
-            self._cursor.execute(query)
-        self.description = self._cursor.description
-        return self
-    
-    def executescript(self, script: str):
-        """Execute multiple statements."""
-        batches = script.split("GO")
-        for batch in batches:
-            batch = batch.strip()
-            if batch:
-                self._cursor.execute(batch)
-        return self
-    
-    def executemany(self, query: str, params_list: list):
-        """Execute with multiple parameter sets."""
-        for params in params_list:
-            self._cursor.execute(query, params)
-        return self
-    
-    def fetchone(self):
-        """Fetch one row."""
-        row = self._cursor.fetchone()
-        if row is None:
-            return None
-        return self.row_factory(self.description, row)
-    
-    def fetchall(self):
-        """Fetch all rows."""
-        rows = self._cursor.fetchall()
-        return [self.row_factory(self.description, row) for row in rows]
-    
-    def close(self):
-        """Close the cursor."""
-        self._cursor.close()
-    
-    def __enter__(self):
-        return self
-    
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        self.close()
+    def run_script(self, script: str) -> list[tuple[str, int]]:
+        """Run a whole T-SQL script as one batch on its own connection.
+
+        Used for lean_reset.sql. Returns the rows of the last result set (the
+        scripts end with per-table row counts). Errors raised by the script,
+        including its own verification failure, propagate.
+        """
+        connection = self._open(autocommit=True)
+        try:
+            cursor = connection.cursor()
+            cursor.execute(script)
+            last: list[tuple[str, int]] = []
+            while True:
+                if cursor.description:
+                    last = [tuple(row) for row in cursor.fetchall()]
+                if not cursor.nextset():
+                    break
+            return last
+        finally:
+            connection.close()

@@ -15,7 +15,7 @@ echo.
 echo Configuration:
 echo   MCP Endpoint: http://localhost:8000/mcp
 echo   Streamlit Port: 8501
-echo   Database Backend: SQLite (local)
+echo   Database Backend: from .env (DB_BACKEND)
 echo.
 echo Open browser to: http://localhost:8501
 echo.

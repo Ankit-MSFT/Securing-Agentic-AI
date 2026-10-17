@@ -18,7 +18,14 @@ from bank.models import (
     LoanApplication,
     Transaction,
 )
-from common.db_config import DB_BACKEND, SQLITE_DB_PATH, AZURE_SQL_SERVER, AZURE_SQL_DATABASE, AZURE_SQL_USER
+from common.db_config import (
+    AZURE_SQL_CLIENT_ID,
+    AZURE_SQL_CLIENT_SECRET,
+    AZURE_SQL_DATABASE,
+    AZURE_SQL_SERVER,
+    AZURE_SQL_TENANT_ID,
+    DB_BACKEND,
+)
 
 # Import Azure SQL adapter only if needed
 if DB_BACKEND == "azure_sql":
@@ -30,14 +37,17 @@ DB_PATH = Path(__file__).parent / "midtownbank.db"
 def get_connection() -> Union[sqlite3.Connection, "AzureSQLConnection"]:
     """Get a database connection (SQLite or Azure SQL based on config)."""
     if DB_BACKEND == "azure_sql":
-        conn = AzureSQLConnection(AZURE_SQL_SERVER, AZURE_SQL_DATABASE, AZURE_SQL_USER)
-        return conn
-    else:
-        # SQLite (default)
-        conn = sqlite3.connect(str(DB_PATH))
-        conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON")
-        return conn
+        return AzureSQLConnection(
+            AZURE_SQL_SERVER,
+            AZURE_SQL_DATABASE,
+            AZURE_SQL_CLIENT_ID,
+            AZURE_SQL_CLIENT_SECRET,
+            AZURE_SQL_TENANT_ID,
+        )
+    conn = sqlite3.connect(str(DB_PATH))
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
 
 
 def create_schema(conn: sqlite3.Connection) -> None:
@@ -610,6 +620,11 @@ def get_agent_messages(
 def init_db() -> sqlite3.Connection:
     """Initialize database and return connection."""
     conn = get_connection()
+    if DB_BACKEND == "azure_sql":
+        # The Azure SQL schema is owned by step_02_azure_sql/schema_and_seed.sql.
+        # Fail at startup, not on the first tool call, if the database is unreachable.
+        conn.execute("SELECT 1").fetchone()
+        return conn
     create_schema(conn)
     return conn
 

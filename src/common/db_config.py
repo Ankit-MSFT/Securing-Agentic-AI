@@ -1,26 +1,46 @@
-"""Configuration for Step 2: Choose database backend."""
+"""Configuration for the database backend (SQLite or Azure SQL)."""
 
 import os
-from typing import Literal
+
+from common.config import load_env
+
+# .env must be loaded before the values below are read; this module is imported
+# at startup, before any caller has had a chance to load it.
+load_env()
 
 # Database backend: "sqlite" or "azure_sql"
-DB_BACKEND = os.getenv("DB_BACKEND", "sqlite").lower()
+DB_BACKEND = os.getenv("DB_BACKEND", "sqlite").strip().lower()
 
-# Azure SQL configuration (only needed if DB_BACKEND == "azure_sql")
-AZURE_SQL_SERVER = os.getenv("AZURE_SQL_SERVER", "")  # <server>.database.windows.net
-AZURE_SQL_DATABASE = os.getenv("AZURE_SQL_DATABASE", "")
-AZURE_SQL_USER = os.getenv("AZURE_SQL_USER", "")  # Your Entra email
-
-# SQLite configuration (only needed if DB_BACKEND == "sqlite")
-SQLITE_DB_PATH = os.getenv("SQLITE_DB_PATH", "src/bank/midtownbank.db")
+# Azure SQL (only used when DB_BACKEND == "azure_sql"). Authentication is a
+# service principal, so no interactive login or personal credential is needed.
+AZURE_SQL_SERVER = os.getenv("AZURE_SQL_SERVER", "").strip()  # <server>.database.windows.net
+AZURE_SQL_DATABASE = os.getenv("AZURE_SQL_DATABASE", "").strip()
+AZURE_SQL_CLIENT_ID = os.getenv("AZURE_SQL_CLIENT_ID", "").strip()
+AZURE_SQL_CLIENT_SECRET = os.getenv("AZURE_SQL_CLIENT_SECRET", "").strip()
+AZURE_SQL_TENANT_ID = (
+    os.getenv("AZURE_SQL_TENANT_ID", "").strip()
+    or os.getenv("ENTRA_TENANT_ID", "").strip()
+)
 
 if DB_BACKEND not in ("sqlite", "azure_sql"):
     raise ValueError(f"DB_BACKEND must be 'sqlite' or 'azure_sql', got: {DB_BACKEND}")
 
-if DB_BACKEND == "azure_sql" and not (
-    AZURE_SQL_SERVER and AZURE_SQL_DATABASE and AZURE_SQL_USER
-):
-    raise ValueError(
-        "AZURE_SQL_SERVER, AZURE_SQL_DATABASE and AZURE_SQL_USER must be set "
-        "when DB_BACKEND='azure_sql'"
-    )
+if DB_BACKEND == "azure_sql":
+    _required = {
+        "AZURE_SQL_SERVER": AZURE_SQL_SERVER,
+        "AZURE_SQL_DATABASE": AZURE_SQL_DATABASE,
+        "AZURE_SQL_CLIENT_ID": AZURE_SQL_CLIENT_ID,
+        "AZURE_SQL_CLIENT_SECRET": AZURE_SQL_CLIENT_SECRET,
+        "AZURE_SQL_TENANT_ID (or ENTRA_TENANT_ID)": AZURE_SQL_TENANT_ID,
+    }
+    # Unfilled placeholders such as <server> count as missing.
+    _missing = [
+        name for name, value in _required.items()
+        if not value or "<" in value
+    ]
+    if _missing:
+        raise ValueError(
+            "DB_BACKEND=azure_sql but these .env settings are missing or still "
+            f"placeholders: {', '.join(_missing)}"
+        )
+

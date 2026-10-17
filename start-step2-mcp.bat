@@ -6,13 +6,12 @@ REM Usage: start-step2-mcp.bat
 setlocal enabledelayedexpansion
 
 echo.
-echo Starting local MCP server (Step 1 authorization, SQLite backend)...
+echo Starting local MCP server (Step 1 authorization, backend from .env)...
 echo.
 
 set PYTHONPATH=src
 set PYTHONIOENCODING=utf-8
-REM Local SQLite while the Azure SQL adapter is parked (see Step 3)
-set DB_BACKEND=sqlite
+REM Backend (sqlite or azure_sql) is read from .env (DB_BACKEND)
 
 echo Starting MCP server on http://localhost:8000/mcp...
 echo.
