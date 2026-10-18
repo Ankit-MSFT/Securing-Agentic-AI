@@ -223,13 +223,6 @@ def create_server() -> FastMCP:
 
 
 def main() -> None:
-    from common.db_config import DB_BACKEND
-
-    trace.info(
-        "mcp server starting backend=%s port=%s",
-        DB_BACKEND,
-        os.getenv("MCP_PORT", "8000"),
-    )
     create_server().run(transport="streamable-http")
 
 

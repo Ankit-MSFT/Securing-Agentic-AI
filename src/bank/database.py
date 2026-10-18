@@ -25,6 +25,8 @@ from common.db_config import (
     AZURE_SQL_SERVER,
     AZURE_SQL_TENANT_ID,
     DB_BACKEND,
+    DB_BACKEND_DOTENV,
+    DB_BACKEND_ENV,
 )
 from common.trace import get_trace
 
@@ -621,14 +623,25 @@ def get_agent_messages(
 def init_db() -> sqlite3.Connection:
     """Initialize database and return connection."""
     trace = get_trace("db")
+    # The one startup line that says which store this process uses. "differs"
+    # means the launching shell's DB_BACKEND overrode the value in .env.
+    trace.info(
+        "STARTUP DB_BACKEND env=%r dotenv=%r effective=%s%s target=%s",
+        DB_BACKEND_ENV,
+        DB_BACKEND_DOTENV,
+        DB_BACKEND,
+        " (env overrides .env)"
+        if DB_BACKEND_ENV and DB_BACKEND_DOTENV
+        and DB_BACKEND_ENV.strip().lower() != DB_BACKEND_DOTENV.strip().lower()
+        else "",
+        AZURE_SQL_DATABASE if DB_BACKEND == "azure_sql" else DB_PATH.name,
+    )
     conn = get_connection()
     if DB_BACKEND == "azure_sql":
         # The Azure SQL schema is owned by step_02_azure_sql/schema_and_seed.sql.
         # Fail at startup, not on the first tool call, if the database is unreachable.
-        trace.info("init backend=azure_sql database=%s", AZURE_SQL_DATABASE)
         conn.execute("SELECT 1").fetchone()
         return conn
-    trace.info("init backend=sqlite file=%s", DB_PATH.name)
     create_schema(conn)
     return conn
 

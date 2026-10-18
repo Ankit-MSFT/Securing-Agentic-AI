@@ -2,11 +2,19 @@
 
 import os
 
-from common.config import load_env
+from dotenv import dotenv_values
+
+from common.config import REPO_ROOT, load_env
 
 # .env must be loaded before the values below are read; this module is imported
 # at startup, before any caller has had a chance to load it.
 load_env()
+
+# Raw value of DB_BACKEND in the process environment, and the value in .env.
+# They differ when the launching shell set DB_BACKEND explicitly: that value
+# overrides .env, which is what the startup trace line reports.
+DB_BACKEND_ENV = os.environ.get("DB_BACKEND")
+DB_BACKEND_DOTENV = dotenv_values(REPO_ROOT / ".env").get("DB_BACKEND")
 
 # Database backend: "sqlite" or "azure_sql"
 DB_BACKEND = os.getenv("DB_BACKEND", "sqlite").strip().lower()
