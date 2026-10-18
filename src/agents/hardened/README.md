@@ -2,17 +2,19 @@
 
 This directory is reserved for the hardened implementation of the MidTownBank assistant.
 
-## Intended progression
+## Plan
 
-The hardened variants should track the security maturity staircase described in the architecture narrative:
+The hardened agent adds **one control per OWASP taxonomy** (identity, execution,
+reasoning, memory, human-related, multi-agent), one at a time, locally. After each
+control, the scoped ASR for that taxonomy is measured against the baseline before
+the next control is started. The controls, status and procedure are in
+[steps/README.md](steps/README.md).
 
-1. remote MCP and separated execution boundaries
-2. domain-specific tool isolation
-3. secret management and identity
-4. authorization and least privilege
-5. approval gates for sensitive operations
-6. tool allowlists and structured policy
-7. guardrails, memory integrity, and telemetry
-8. governance and evaluation gates
+Cloud hosting (Azure SQL, Function App, API Management, Foundry-hosted agent) is
+an optional extension, started only after all six controls are measured and the
+report is complete. The earlier "maturity staircase" (remote MCP first, then
+identity, approvals, guardrails, governance) is no longer the plan; it was an
+enterprise-architecture framing that goes beyond the synopsis.
 
-Each step should be implemented as a separate variant or submodule so the project can compare incremental improvements instead of a single monolithic hardening patch.
+Each step is a separate folder so incremental improvements can be compared instead
+of a single monolithic hardening patch.

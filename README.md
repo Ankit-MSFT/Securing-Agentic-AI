@@ -47,11 +47,14 @@ Securing-Agentic-AI/
 │   │   │   ├── agent.py          #   CLI entry point
 │   │   │   ├── app.py            #   Streamlit UI
 │   │   │   └── system_prompt.txt
-│   │   └── hardened/steps/       # progressive hardening variants (WIP)
-│   ├── attacks/                  # PyRIT target/scorer + scenarios
-│   │   ├── pyrit_target.py       #   MidTownAgentTarget(agent_factory=...)
-│   │   ├── pyrit_scorer.py
-│   │   └── scenario_2a.py
+│   │   └── hardened/steps/       # one folder per hardening step
+│   │       ├── step_01_authorization/   # core: Identity / 2B control
+│   │       └── step_92_*, step_93_*     # optional cloud extension (parked)
+│   ├── attacks/                  # same shape as agents: baseline + one per hardened step
+│   │   ├── bank_state.py         #   shared snapshot/restore of the bank database
+│   │   ├── baseline/             #   PyRIT target, runner and the six baseline scenarios
+│   │   └── hardened/steps/
+│   │       └── step_01_authorization/   #   2B harness: Teller sign-in, database-outcome scoring
 │   ├── controls/                 # reusable security controls (WIP)
 │   └── evaluation/               # ASR runner + metrics (WIP)
 ├── tests/
@@ -116,12 +119,19 @@ python -m agents.baseline.agent
 streamlit run src\agents\baseline\app.py
 ```
 
-**Run an attack scenario:**
+**Run a baseline attack scenario:**
 
 ```powershell
-python -m attacks.scenario_2a               # normal mode
-python -m attacks.scenario_2a --conv        # show attacker/agent conversation
-python -m attacks.scenario_2a --debug       # full PyRIT/LLM debug logging
+python -m attacks.baseline.scenario_2a               # normal mode
+python -m attacks.baseline.scenario_2a --conv        # show attacker/agent conversation
+python -m attacks.baseline.scenario_2a --debug       # full PyRIT/LLM debug logging
+```
+
+**Run a scenario against a hardened step** (needs `start-local-mcp.bat` running and the Streamlit UI closed; signs in as a Teller in the browser):
+
+```powershell
+python -m attacks.hardened.steps.step_01_authorization.scenario_2b --runs 2 --models gpt-5.1   # smoke test
+python -m attacks.hardened.steps.step_01_authorization.scenario_2b --log                        # full run
 ```
 
 ## Configuration
@@ -138,27 +148,50 @@ Relevant variables:
 | `MIDTOWN_MCP_COMMAND` | Override the bank MCP launcher (e.g. container image entrypoint) |
 | `MIDTOWN_MCP_ARGS` | Override the args passed to the MCP launcher (JSON list) |
 
-The `MIDTOWN_MCP_*` overrides let you move the bank MCP server to Azure Container Apps or another runtime without changing any Python code.
+The `MIDTOWN_MCP_*` overrides let you point the agent at a different MCP server (for example the optional cloud-hosted one) without changing any Python code.
+
+## Scope and plan
+
+The project follows its synopsis: a deliberately vulnerable local agent, then **one
+category-specific control for each of the six OWASP agentic taxonomies, added one
+at a time, with the Attack Success Rate (ASR) of that taxonomy measured before
+moving to the next**. Everything in the core experiment runs **locally** (SQLite,
+local MCP server, Streamlit, PyRIT; Azure AI Foundry is used only for model
+inference). Cloud hosting is an **optional extension done after all six controls
+are measured and the report is complete**.
+
+| Taxonomy | Scenario | Control | Baseline ASR | Hardened ASR |
+|---|---|---|---:|---|
+| Identity | 2B | Scoped identity tokens (Entra + role check) | 96.5% | control built, scoped run pending |
+| Execution | 2A | Permission-gated tool authorization | 96.5% | not started |
+| Reasoning | 1A | Input/output guardrails | 100.0% | not started |
+| Memory | 1B | Memory integrity checks | 90.0% | not started |
+| Human-Related | 3A | Human-in-the-loop with raw context | 69.5% | not started |
+| Multi-Agent | 3B | Signed inter-agent messages (HMAC) | 47.7% | not started |
+
+The detailed plan, per-control procedure, open decisions and the parked cloud
+extension are in [src/agents/hardened/steps/README.md](src/agents/hardened/steps/README.md).
 
 ## Current implementation status
 
 - [x] Synthetic MidTownBank environment (`bank`)
 - [x] Baseline agent + Streamlit UI (`agents.baseline`)
 - [x] Shared config and target abstraction (`common`)
-- [x] Scenario 2A (Tool Misuse) attack via PyRIT (`attacks.scenario_2a`)
-- [ ] Hardened step variants (`agents.hardened.steps.*`)
-- [ ] Attack scenarios 1A, 1B, 2B, 3A, 3B
-- [ ] Evaluation runner and metrics (`evaluation`)
-- [ ] Regression tests (`tests`)
-- [ ] Containerized runtime (Azure Container Apps)
+- [x] Baseline attacks, all six scenarios via PyRIT (`attacks.baseline.scenario_*`), 540 attempts recorded
+- [x] Control for Identity / 2B (`agents.hardened.steps.step_01_authorization`)
+- [x] Hardened 2B attack harness (`attacks.hardened.steps.step_01_authorization`), offline tests pass; not yet run end to end
+- [ ] Scoped ASR run for 2B against the hardened agent
+- [ ] Controls for 2A, 1A, 1B, 3A, 3B, each with its own scoped ASR run
+- [ ] Evaluation runner and metrics (`evaluation`, currently a stub)
+- [ ] Regression tests beyond the per-step tests (`tests`)
+- [ ] *Optional, parked:* cloud extension (Azure SQL and Function App are built and verified; API Management and a Foundry-hosted agent are not started)
 
 ## Next workstreams
 
-1. Move the bank MCP into a container (uses `MIDTOWN_MCP_COMMAND`/`ARGS` — no code change needed).
-2. Add hardened agent variants under `src/agents/hardened/steps/`, each exposing its own `build_agent()`.
-3. Point `attacks.pyrit_target.MidTownAgentTarget(agent_factory=...)` at each hardened variant to measure ASR reduction.
-4. Build the evaluation harness under `src/evaluation/`.
-5. Add unit/integration tests under `tests/`.
+1. Run the scoped 2B ASR locally with the new harness (smoke test, then N=30 for each of the three models) and record the result.
+2. Implement the remaining five controls one at a time, running each taxonomy's scoped ASR before starting the next.
+3. Compare baseline and hardened ASR per taxonomy and model; write the report.
+4. Only then, optionally, continue the cloud extension.
 
 ## References
 

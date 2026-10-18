@@ -1,5 +1,5 @@
 @echo off
-REM Start the local MCP server (Step 1 authorization, SQLite backend)
+REM Start the local MCP server (Step 1 authorization: Entra token + role check)
 REM
 REM Usage: start-local-mcp.bat
 
@@ -11,7 +11,8 @@ echo.
 
 set PYTHONPATH=src
 set PYTHONIOENCODING=utf-8
-REM Backend (sqlite or azure_sql) is read from .env (DB_BACKEND)
+REM Core experiments are local: force SQLite regardless of .env (cloud settings stay in .env).
+set DB_BACKEND=sqlite
 
 echo Starting MCP server on http://localhost:8000/mcp...
 echo.

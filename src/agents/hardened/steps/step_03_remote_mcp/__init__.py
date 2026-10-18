@@ -1,1 +1,0 @@
-"""Remote banking APIs exposed as MCP tools by Azure API Management."""

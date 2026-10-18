@@ -5,8 +5,9 @@ short id per chat turn and sends it to the MCP server in an ``X-Request-Id``
 header, so grepping one id shows that turn across all three processes.
 Token values are never written, only non-secret claims.
 
-Environment switches: TRACE_LOG=0 turns tracing off; TRACE_TRACEBACK=1 adds full
-tracebacks to failure lines.
+Environment switches: TRACE_LOG=0 turns tracing off; TRACE_LOG=stdout logs to the
+console instead of a file (automatic inside an Azure Functions host);
+TRACE_TRACEBACK=1 adds full tracebacks to failure lines.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from __future__ import annotations
 import contextvars
 import logging
 import os
+import sys
 import uuid
 from pathlib import Path
 from typing import Any
@@ -66,19 +68,30 @@ class _QuietMcpHttp(logging.Filter):
         return not ("/mcp" in message and ok)
 
 
+def running_in_functions() -> bool:
+    """True inside an Azure Functions host (custom handler), where disk is not for logs."""
+    return bool(
+        os.getenv("FUNCTIONS_CUSTOMHANDLER_PORT") or os.getenv("FUNCTIONS_WORKER_RUNTIME")
+    )
+
+
 def get_trace(name: str) -> logging.Logger:
     global _CONFIGURED
     if not _CONFIGURED:
         if os.getenv("TRACE_LOG") == "0":
             handler: logging.Handler = logging.NullHandler()
         else:
-            LOG_PATH.parent.mkdir(exist_ok=True)
-            handler = logging.FileHandler(LOG_PATH, encoding="utf-8")
-            handler.setFormatter(
-                logging.Formatter(
-                    "%(asctime)s pid=%(process)d rid=%(rid)s %(name)s %(message)s"
-                )
+            formatter = logging.Formatter(
+                "%(asctime)s pid=%(process)d rid=%(rid)s %(name)s %(message)s"
             )
+            if running_in_functions() or os.getenv("TRACE_LOG") == "stdout":
+                # The Functions host collects stdout (Application Insights); the
+                # deployed package is read-only, so no log file there.
+                handler = logging.StreamHandler(sys.stdout)
+            else:
+                LOG_PATH.parent.mkdir(exist_ok=True)
+                handler = logging.FileHandler(LOG_PATH, encoding="utf-8")
+            handler.setFormatter(formatter)
         handler.addFilter(_RequestIdFilter())
         handler.addFilter(_QuietMcpHttp())
         root = logging.getLogger("trace")

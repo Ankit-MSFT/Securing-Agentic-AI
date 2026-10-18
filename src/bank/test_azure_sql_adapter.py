@@ -118,6 +118,29 @@ class RowTests(unittest.TestCase):
 
 
 class TokenTests(unittest.TestCase):
+    def test_managed_identity_uses_no_secret(self):
+        with mock.patch.object(adapter, "ManagedIdentityCredential") as managed, \
+                mock.patch.object(adapter, "ClientSecretCredential") as secret:
+            adapter.AzureSQLConnection("s", "d", auth="managed_identity")
+        managed.assert_called_once_with(client_id=None)
+        secret.assert_not_called()
+
+    def test_user_assigned_identity_passes_its_client_id(self):
+        with mock.patch.object(adapter, "ManagedIdentityCredential") as managed:
+            adapter.AzureSQLConnection(
+                "s", "d", auth="managed_identity", managed_identity_client_id="mi-1"
+            )
+        managed.assert_called_once_with(client_id="mi-1")
+
+    def test_client_secret_mode_is_the_default(self):
+        with mock.patch.object(adapter, "ClientSecretCredential") as secret:
+            adapter.AzureSQLConnection("s", "d", "cid", "sec", "tid")
+        secret.assert_called_once_with("tid", "cid", "sec")
+
+    def test_unknown_auth_mode_is_rejected(self):
+        with self.assertRaises(ValueError):
+            adapter.AzureSQLConnection("s", "d", auth="password")
+
     def test_access_token_is_length_prefixed_utf16le(self):
         connection = make_connection()
         connection._credential.get_token.return_value = mock.Mock(token="abc")

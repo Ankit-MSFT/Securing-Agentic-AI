@@ -1,0 +1,6 @@
+mcp>=1.29,<2.0
+PyJWT[crypto]>=2.10,<3.0
+pydantic>=2.7,<3.0
+python-dotenv>=1.0
+pyodbc>=5.1,<6.0
+azure-identity>=1.17,<2.0

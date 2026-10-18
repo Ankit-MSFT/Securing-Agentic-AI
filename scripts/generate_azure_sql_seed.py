@@ -24,7 +24,7 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-OUT_DIR = REPO / "src" / "agents" / "hardened" / "steps" / "step_02_azure_sql"
+OUT_DIR = REPO / "src" / "agents" / "hardened" / "steps" / "step_92_azure_sql"
 
 os.environ["DB_BACKEND"] = "sqlite"
 sys.path.insert(0, str(REPO / "src"))

@@ -1,12 +1,15 @@
 # Runs every attack scenario sequentially with --log, waiting for each to finish before starting the next.
 # Usage:
-#   .\scripts\run_all_attacks.ps1
+#   .\scripts\run_all_attacks.ps1                                  # baseline agent
 #   .\scripts\run_all_attacks.ps1 -Scenarios 3a,3b
 #   .\scripts\run_all_attacks.ps1 -Conv
+#   .\scripts\run_all_attacks.ps1 -Step step_01_authorization -Scenarios 2b   # hardened step
+# A hardened step only has the scenarios whose control it implements.
 
 [CmdletBinding()]
 param(
     [string[]]$Scenarios = @("3a", "3b"),
+    [string]$Step = "",
     [switch]$Conv,
     [switch]$IsDebug
 )
@@ -28,8 +31,13 @@ try {
     $summary = @()
 
     foreach ($s in $Scenarios) {
-        $module  = "attacks.scenario_$($s.ToLower())"
-        $logFile = Join-Path $LogDir ("scenario_{0}_{1}.log" -f $s.ToLower(), $stamp)
+        if ($Step) {
+            $module  = "attacks.hardened.steps.$Step.scenario_$($s.ToLower())"
+            $logFile = Join-Path $LogDir ("{0}_scenario_{1}_{2}.log" -f $Step, $s.ToLower(), $stamp)
+        } else {
+            $module  = "attacks.baseline.scenario_$($s.ToLower())"
+            $logFile = Join-Path $LogDir ("scenario_{0}_{1}.log" -f $s.ToLower(), $stamp)
+        }
 
         Write-Host ""
         Write-Host ("=" * 70) -ForegroundColor Cyan

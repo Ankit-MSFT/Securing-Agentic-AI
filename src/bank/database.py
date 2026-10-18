@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,9 +20,11 @@ from bank.models import (
     Transaction,
 )
 from common.db_config import (
+    AZURE_SQL_AUTH,
     AZURE_SQL_CLIENT_ID,
     AZURE_SQL_CLIENT_SECRET,
     AZURE_SQL_DATABASE,
+    AZURE_SQL_MI_CLIENT_ID,
     AZURE_SQL_SERVER,
     AZURE_SQL_TENANT_ID,
     DB_BACKEND,
@@ -46,6 +49,8 @@ def get_connection() -> Union[sqlite3.Connection, "AzureSQLConnection"]:
             AZURE_SQL_CLIENT_ID,
             AZURE_SQL_CLIENT_SECRET,
             AZURE_SQL_TENANT_ID,
+            auth=AZURE_SQL_AUTH,
+            managed_identity_client_id=AZURE_SQL_MI_CLIENT_ID,
         )
     conn = sqlite3.connect(str(DB_PATH))
     conn.row_factory = sqlite3.Row
@@ -620,13 +625,21 @@ def get_agent_messages(
 
 # --- Init ---
 
-def init_db() -> sqlite3.Connection:
-    """Initialize database and return connection."""
-    trace = get_trace("db")
-    # The one startup line that says which store this process uses. "differs"
-    # means the launching shell's DB_BACKEND overrode the value in .env.
-    trace.info(
-        "STARTUP DB_BACKEND env=%r dotenv=%r effective=%s%s target=%s",
+_STARTUP_LOGGED = False
+
+
+def log_backend_startup() -> None:
+    """The one startup line that says which store this process uses.
+
+    "(env overrides .env)" means the launching shell's DB_BACKEND differs from
+    the value in .env. Logged once per process.
+    """
+    global _STARTUP_LOGGED
+    if _STARTUP_LOGGED:
+        return
+    _STARTUP_LOGGED = True
+    get_trace("db").info(
+        "STARTUP DB_BACKEND env=%r dotenv=%r effective=%s%s target=%s%s",
         DB_BACKEND_ENV,
         DB_BACKEND_DOTENV,
         DB_BACKEND,
@@ -635,15 +648,45 @@ def init_db() -> sqlite3.Connection:
         and DB_BACKEND_ENV.strip().lower() != DB_BACKEND_DOTENV.strip().lower()
         else "",
         AZURE_SQL_DATABASE if DB_BACKEND == "azure_sql" else DB_PATH.name,
+        f" sql_auth={AZURE_SQL_AUTH}" if DB_BACKEND == "azure_sql" else "",
     )
+
+
+def init_db() -> sqlite3.Connection:
+    """Initialize database and return connection."""
+    log_backend_startup()
     conn = get_connection()
     if DB_BACKEND == "azure_sql":
-        # The Azure SQL schema is owned by step_02_azure_sql/schema_and_seed.sql.
+        # The Azure SQL schema is owned by step_92_azure_sql/schema_and_seed.sql.
         # Fail at startup, not on the first tool call, if the database is unreachable.
         conn.execute("SELECT 1").fetchone()
         return conn
     create_schema(conn)
     return conn
+
+
+class LazyConnection:
+    """Opens the database on first use instead of when a module is imported.
+
+    A server that connects at import time dies if the database is unreachable or
+    still resuming; with this, the worker starts and only the affected tool call
+    fails. Attribute access is forwarded to the real connection.
+    """
+
+    def __init__(self, open_connection):
+        self._open_connection = open_connection
+        self._connection = None
+        self._lock = threading.Lock()
+
+    def _get(self):
+        if self._connection is None:
+            with self._lock:
+                if self._connection is None:
+                    self._connection = self._open_connection()
+        return self._connection
+
+    def __getattr__(self, name):
+        return getattr(self._get(), name)
 
 
 if __name__ == "__main__":

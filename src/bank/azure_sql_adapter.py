@@ -4,9 +4,15 @@ bank/database.py was written against sqlite3 (``conn.execute(...)`` with ``?``
 placeholders, ``sqlite3.Row`` rows, ``conn.commit()``). This adapter lets the
 same code run on Azure SQL without changing any tool logic.
 
-Authentication is a Microsoft Entra service principal. The token is passed to
-the ODBC driver through its access-token attribute; it must not be placed in
-the connection string, which the driver cannot parse.
+Authentication is a Microsoft Entra identity, chosen by ``auth``:
+
+* ``client_secret`` - a service principal (local development).
+* ``managed_identity`` - the managed identity of the Azure resource running the
+  code (Function App); no secret exists anywhere.
+
+Either way the token is passed to the ODBC driver through its access-token
+attribute; it must not be placed in the connection string, which the driver
+cannot parse.
 """
 
 from __future__ import annotations
@@ -17,7 +23,7 @@ import time
 from typing import Any, Iterator, Optional
 
 import pyodbc
-from azure.identity import ClientSecretCredential
+from azure.identity import ClientSecretCredential, ManagedIdentityCredential
 
 from common.trace import brief, get_trace
 
@@ -106,20 +112,41 @@ class AzureSQLCursor:
         self._cursor.close()
 
 
+def build_credential(
+    auth: str,
+    tenant_id: str,
+    client_id: str,
+    client_secret: str,
+    managed_identity_client_id: str = "",
+):
+    """The Entra credential used to request the SQL access token."""
+    if auth == "managed_identity":
+        # System-assigned identity unless a user-assigned client id is given.
+        return ManagedIdentityCredential(client_id=managed_identity_client_id or None)
+    if auth == "client_secret":
+        return ClientSecretCredential(tenant_id, client_id, client_secret)
+    raise ValueError(f"Unknown Azure SQL auth mode: {auth!r}")
+
+
 class AzureSQLConnection:
-    """Lazy, self-healing connection authenticated as a service principal."""
+    """Lazy, self-healing connection authenticated with an Entra identity."""
 
     def __init__(
         self,
         server: str,
         database: str,
-        client_id: str,
-        client_secret: str,
-        tenant_id: str,
+        client_id: str = "",
+        client_secret: str = "",
+        tenant_id: str = "",
+        auth: str = "client_secret",
+        managed_identity_client_id: str = "",
     ):
         self.server = server
         self.database = database
-        self._credential = ClientSecretCredential(tenant_id, client_id, client_secret)
+        self.auth = auth
+        self._credential = build_credential(
+            auth, tenant_id, client_id, client_secret, managed_identity_client_id
+        )
         self._conn: Optional[pyodbc.Connection] = None
         # True once this transaction has written; a lost connection is then not
         # safe to retry, because the earlier writes would be silently dropped.

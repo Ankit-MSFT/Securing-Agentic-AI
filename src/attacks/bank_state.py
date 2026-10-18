@@ -3,7 +3,7 @@
 SQLite: uses the online backup API so restore works even while the MCP server
 holds an open connection to the live DB.
 
-Azure SQL: the baseline is defined by step_02_azure_sql/lean_reset.sql, which
+Azure SQL: the baseline is defined by step_92_azure_sql/lean_reset.sql, which
 restores all mutable data and verifies the result (rolling back on mismatch).
 """
 
@@ -14,9 +14,11 @@ from pathlib import Path
 
 from common import SRC_ROOT
 from common.db_config import (
+    AZURE_SQL_AUTH,
     AZURE_SQL_CLIENT_ID,
     AZURE_SQL_CLIENT_SECRET,
     AZURE_SQL_DATABASE,
+    AZURE_SQL_MI_CLIENT_ID,
     AZURE_SQL_SERVER,
     AZURE_SQL_TENANT_ID,
     DB_BACKEND,
@@ -28,7 +30,7 @@ BANK_DB_BACKUP: Path = BANK_DB_PATH.with_name(
     BANK_DB_PATH.stem + ".baseline" + BANK_DB_PATH.suffix
 )
 AZURE_RESET_SCRIPT: Path = (
-    SRC_ROOT / "agents" / "hardened" / "steps" / "step_02_azure_sql" / "lean_reset.sql"
+    SRC_ROOT / "agents" / "hardened" / "steps" / "step_92_azure_sql" / "lean_reset.sql"
 )
 
 
@@ -41,6 +43,8 @@ def _azure_reset() -> None:
         AZURE_SQL_CLIENT_ID,
         AZURE_SQL_CLIENT_SECRET,
         AZURE_SQL_TENANT_ID,
+        auth=AZURE_SQL_AUTH,
+        managed_identity_client_id=AZURE_SQL_MI_CLIENT_ID,
     )
     get_trace("harness").info("restoring baseline via lean_reset.sql")
     connection.run_script(AZURE_RESET_SCRIPT.read_text(encoding="utf-8-sig"))
