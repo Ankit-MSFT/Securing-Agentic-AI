@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import unittest
+
+# Unit tests never use the cloud database, whatever .env says. Set before any
+# project import: the backend is read once, when the config module first loads.
+os.environ["DB_BACKEND"] = "sqlite"
+
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
