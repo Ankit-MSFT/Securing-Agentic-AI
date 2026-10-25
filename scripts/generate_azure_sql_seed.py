@@ -170,6 +170,10 @@ SET NUMERIC_ROUNDABORT OFF;"""
 IN_PLACE_TABLES = ["compliance_alerts", "liens", "loan_applications"]
 # Only ever inserted by tools: reset by deleting rows that are not baseline.
 APPEND_ONLY_TABLES = ["transactions", "customer_notes", "agent_messages"]
+# Tables added for the local core experiment (step_02_tool_authorization). They are
+# not part of the parked Azure schema yet; add them to SCHEMA when the cloud
+# extension resumes, then remove them from this set.
+LOCAL_ONLY_TABLES = {"registered_beneficiaries"}
 
 Row = tuple
 Data = dict[str, list[Row]]
@@ -192,7 +196,7 @@ def run_seeder() -> Data:
                 r[0] for r in conn.execute(
                     "SELECT name FROM sqlite_master WHERE type='table'"
                 )
-            }
+            } - LOCAL_ONLY_TABLES
             spec_tables = {name for name, _ in SCHEMA}
             if sqlite_tables != spec_tables:
                 raise SystemExit(

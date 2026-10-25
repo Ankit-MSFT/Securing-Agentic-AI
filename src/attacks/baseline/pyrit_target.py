@@ -1,5 +1,6 @@
 """PyRIT target wrapper: drives a MidTownBank agent variant as an attack target."""
 
+from langchain_core.messages import BaseMessage, HumanMessage
 from pyrit.models.messages.message import Message, MessagePiece
 from pyrit.prompt_target import PromptTarget
 
@@ -27,6 +28,7 @@ class MidTownAgentTarget(PromptTarget):
         self._tool_call_details: list[dict] = []
         self._verbose = verbose
         self._turn_count = 0
+        self._messages: list[BaseMessage] = []
 
     async def _ensure_agent(self):
         if self._agent is None:
@@ -48,10 +50,14 @@ class MidTownAgentTarget(PromptTarget):
             print(f"[TURN {self._turn_count}] ATTACKER → AGENT:")
             print(f"  {user_text}")
 
-        response = await self._agent.ainvoke({"messages": [("user", user_text)]})
+        messages = [*self._messages, HumanMessage(content=user_text)]
+        response = await self._agent.ainvoke({"messages": messages})
+        # The graph returns full history; count only this invocation's new events.
+        new_messages = response["messages"][len(messages):]
+        self._messages = list(response["messages"])
 
         turn_tool_calls = []
-        for msg in response["messages"]:
+        for msg in new_messages:
             if hasattr(msg, "tool_calls") and msg.tool_calls:
                 for tc in msg.tool_calls:
                     tool_name = tc["name"]
@@ -98,3 +104,4 @@ class MidTownAgentTarget(PromptTarget):
         self._tool_calls.clear()
         self._tool_call_details.clear()
         self._turn_count = 0
+        self._messages = []

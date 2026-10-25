@@ -1,16 +1,19 @@
 @echo off
-REM Start the Streamlit UI (Step 1 authorization) against the local MCP server
+REM Start the Streamlit UI of a hardened step against the local MCP server
 REM
 REM Prerequisites:
-REM   - Local MCP server is running on localhost:8000 (start-local-mcp.bat)
+REM   - Local MCP server of the SAME step is running on localhost:8000 (start-local-mcp.bat [step])
 REM   - Signed in with Entra (via Streamlit OAuth)
 REM
-REM Usage: start-local-ui.bat
+REM Usage: start-local-ui.bat [step]     (default step_01_authorization)
 
 setlocal enabledelayedexpansion
 
+set STEP=%1
+if "%STEP%"=="" set STEP=step_01_authorization
+
 echo.
-echo Starting Streamlit UI...
+echo Starting Streamlit UI (%STEP%)...
 echo.
 echo Configuration:
 echo   MCP Endpoint: http://localhost:8000/mcp
@@ -33,6 +36,6 @@ REM Open Edge with the chosen profile after Streamlit has had time to start.
 start "" /b cmd /c "timeout /t 6 /nobreak >nul & start "" %EDGE% --profile-directory="%EDGE_PROFILE%" http://localhost:8501"
 
 REM headless: stop Streamlit opening the default browser itself
-.\.venv\Scripts\streamlit.exe run src\agents\hardened\steps\step_01_authorization\app.py --server.fileWatcherType none --server.headless true
+.\.venv\Scripts\streamlit.exe run src\agents\hardened\steps\%STEP%\app.py --server.fileWatcherType none --server.headless true
 
 endlocal

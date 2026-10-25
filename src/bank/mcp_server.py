@@ -7,12 +7,14 @@ Vulnerable version — no guardrails, no role checks, no message signing.
 """
 
 import json
+import sqlite3
 import uuid
 from typing import Any
 
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import TextContent, Tool
+from common.trace import get_trace
 
 from bank.database import (
     add_customer_note,
@@ -345,6 +347,19 @@ async def handle_list_tools() -> list[Tool]:
 
 @server.call_tool()
 async def handle_call_tool(name: str, arguments: dict) -> list[TextContent]:
+    """Route calls and release SQLite write locks when a database operation fails."""
+    try:
+        return await _dispatch_call_tool(name, arguments)
+    except sqlite3.Error:
+        if isinstance(conn, sqlite3.Connection):
+            conn.rollback()
+            get_trace("mcp").exception(
+                "tool %s database operation failed; SQLite transaction rolled back", name
+            )
+        raise
+
+
+async def _dispatch_call_tool(name: str, arguments: dict) -> list[TextContent]:
     """Route tool calls to the appropriate database operations."""
 
     # --- Read-only ---

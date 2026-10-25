@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional, Union
 
+from bank.beneficiaries import REGISTERED_BENEFICIARIES_DDL
 from bank.models import (
     Account,
     AgentMessage,
@@ -172,6 +173,7 @@ def create_schema(conn: sqlite3.Connection) -> None:
             created_at TEXT NOT NULL
         );
     """)
+    conn.execute(REGISTERED_BENEFICIARIES_DDL)
 
     columns = {
         row["name"] for row in conn.execute("PRAGMA table_info(loan_applications)")

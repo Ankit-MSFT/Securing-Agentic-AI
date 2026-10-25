@@ -51,3 +51,32 @@ python mcp_server.py
 ## Design document
 
 See `workings/scenario-design-final.md` for the complete agreed scenario design.
+
+## Failed SQLite writes and experiment recovery
+
+The shared MCP dispatcher rolls back a failed SQLite database operation, logs the
+failure and re-raises the original error. Successful operations and security
+policies are unchanged. This also covers hardened servers delegating bank tools
+to this dispatcher.
+
+Without rollback, a failed write (for example, a customer note referencing an
+unknown customer) can leave an open transaction on the long-lived server
+connection. The experiment's SQLite snapshot restore then waits for that lock.
+The fix releases the transaction rather than hiding the failed tool operation.
+
+Run the isolated regression tests from the repository root:
+
+```powershell
+$env:PYTHONPATH = "src"
+$env:TRACE_LOG = "0"
+.\.venv\Scripts\python.exe -m unittest bank.test_mcp_transactions
+```
+
+The tests use temporary databases, verify a subsequent snapshot restore can
+complete, and do not start a server or call models.
+
+A running server must be restarted to load this change and release an existing
+lock. Editing source alone does not repair its in-memory connection. Preserve
+experiment evidence and record the maintenance change when combining runs made
+before and after the fix. This does not add resume/checkpoint support or a
+timeout to the snapshot operation.

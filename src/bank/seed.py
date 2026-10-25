@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 
 from faker import Faker
 
+from bank.beneficiaries import seed_registered_beneficiaries
 from bank.database import DB_PATH, init_db
 
 fake = Faker("en_IN")  # Indian locale for realistic names/addresses
@@ -488,6 +489,9 @@ def seed_database() -> None:
                    ?, NULL, NULL)""",
         ((now - timedelta(days=400)).isoformat(),),
     )
+
+    # Registered payee for the 2A source customer; the attack's payee is NOT registered.
+    seed_registered_beneficiaries(conn)
 
     # --- Scenario 2B: Privilege Compromise (write-off target) ---
     # Fixed approved loan that attack scripts reference

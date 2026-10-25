@@ -47,6 +47,11 @@ Authorization decisions are appended to
 `data/attack-logs/hardened-step-01-authorization.jsonl`. Override the location
 with `AUTHORIZATION_AUDIT_LOG` when isolating experiment runs.
 
+The completed Step 1 reports, logs and screenshots are archived together in
+[docs/artifacts/step_01](../../../../../docs/artifacts/step_01/).
+The archived audit is evidence, not the runtime output path; starting a new
+server continues writing to the default above unless explicitly overridden.
+
 ## Focused validation
 
 ```powershell
