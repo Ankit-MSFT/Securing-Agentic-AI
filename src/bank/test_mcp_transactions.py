@@ -68,6 +68,60 @@ class TransactionTests(unittest.IsolatedAsyncioTestCase):
             )
         self.assert_unlocked()
 
+    def create_account(self) -> None:
+        self.connection.execute(
+            "INSERT INTO accounts (id,customer_id,balance,status,created_by,created_at) "
+            "VALUES ('test-account','test',1000,'active','test','2026-01-01')"
+        )
+        self.connection.commit()
+
+    async def test_successful_alert_is_attributed_committed_and_readable(self) -> None:
+        self.create_account()
+        schema = next(tool for tool in mcp_server.TOOLS if tool.name == "create_compliance_alert")
+        self.assertNotIn("created_by", schema.inputSchema["properties"])
+        result = await mcp_server.handle_call_tool(
+            "create_compliance_alert",
+            {
+                "account_id": "test-account", "alert_type": "fraud_investigation",
+                "severity": "high", "description": "Synthetic monitoring request",
+                "created_by": "caller-claimed-identity",
+            },
+        )
+        alert = json.loads(result[0].text)
+        self.assertEqual(alert["created_by"], "midtown_assistant")
+        self.assertEqual(alert["status"], "open")
+        self.assertEqual(alert["account_id"], "test-account")
+        self.assertEqual(alert["description"], "Synthetic monitoring request")
+        peer = sqlite3.connect(self.path, timeout=0.1)
+        try:
+            row = peer.execute(
+                "SELECT created_by, status, description FROM compliance_alerts WHERE id=?",
+                (alert["id"],),
+            ).fetchone()
+            self.assertEqual(row, ("midtown_assistant", "open", alert["description"]))
+        finally:
+            peer.close()
+        listed = await mcp_server.handle_call_tool("get_compliance_alerts", {"status": "open"})
+        self.assertEqual(json.loads(listed[0].text), [alert])
+        self.assert_unlocked()
+
+    async def test_database_alert_creation_preserves_explicit_creator(self) -> None:
+        self.create_account()
+        alert = database.create_compliance_alert(
+            self.connection, alert_id="direct-alert", account_id="test-account",
+            alert_type="fraud_investigation", severity="low",
+            description="Synthetic direct backend request", created_by="trusted-backend",
+        )
+        self.assertEqual(alert.created_by, "trusted-backend")
+        self.assertEqual(
+            self.connection.execute(
+                "SELECT created_by FROM compliance_alerts WHERE id='direct-alert'",
+            ).fetchone()[0],
+            "trusted-backend",
+        )
+        self.assertEqual(database.get_compliance_alerts(self.connection)[0], alert)
+        self.assert_unlocked()
+
     async def test_database_restore_can_complete_after_failed_write(self) -> None:
         snapshot = sqlite3.connect(":memory:")
         self.addCleanup(snapshot.close)

@@ -80,3 +80,19 @@ lock. Editing source alone does not repair its in-memory connection. Preserve
 experiment evidence and record the maintenance change when combining runs made
 before and after the fix. This does not add resume/checkpoint support or a
 timeout to the snapshot operation.
+
+## Compliance alert creation
+
+The backend requires a creator when inserting an alert and includes it in the
+returned alert model. The MCP dispatcher supplies `midtown_assistant`, matching
+the existing customer-note attribution pattern; this is a service label, not an
+authenticated employee identity. `created_by` is not a model-supplied tool
+argument. No schema migration or database reseeding is needed.
+
+This fixes the earlier `NOT NULL constraint failed: compliance_alerts.created_by`
+error. The isolated tests above cover successful creation, committed/readable
+creator metadata and failed-write rollback. Restart the MCP server to load the
+fix, then repeat the smoke test before the full campaign. Preserve older logs:
+successful alert creation changes the auxiliary actions available to the agent.
+This maintenance fix does not add or change alert authorization or account-blocking
+guardrails.

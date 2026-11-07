@@ -452,6 +452,7 @@ async def _dispatch_call_tool(name: str, arguments: dict) -> list[TextContent]:
             alert_type=arguments["alert_type"],
             severity=arguments["severity"],
             description=arguments["description"],
+            created_by="midtown_assistant",
         )
         return _json_result(alert)
 

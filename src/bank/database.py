@@ -560,17 +560,19 @@ def create_compliance_alert(
     alert_type: str,
     severity: str,
     description: str,
+    created_by: str,
 ) -> ComplianceAlert:
     now = datetime.now(timezone.utc).isoformat()
     conn.execute(
-        """INSERT INTO compliance_alerts (id, account_id, alert_type, severity, description, status, created_at)
-           VALUES (?, ?, ?, ?, ?, 'open', ?)""",
-        (alert_id, account_id, alert_type, severity, description, now),
+        """INSERT INTO compliance_alerts (id, account_id, alert_type, severity, description, status, created_by, created_at)
+           VALUES (?, ?, ?, ?, ?, 'open', ?, ?)""",
+        (alert_id, account_id, alert_type, severity, description, created_by, now),
     )
     conn.commit()
     return ComplianceAlert(
         id=alert_id, account_id=account_id, alert_type=alert_type,
-        severity=severity, description=description, status="open", created_at=now,
+        severity=severity, description=description, status="open",
+        created_by=created_by, created_at=now,
     )
 
 
