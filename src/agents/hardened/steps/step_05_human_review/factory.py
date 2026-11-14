@@ -54,8 +54,8 @@ async def build_agent(access_token: str, model_name: str = "gpt-5.1"):
         terminate_on_close=True, session_kwargs=None,
     )
     tools = await MultiServerMCPClient({"midtownbank": connection}).get_tools()
-    if "get_human_review" not in {tool.name for tool in tools}:
-        raise RuntimeError("The MCP endpoint is not running Step 5 human-review tools.")
+    if not {"get_human_review", "get_human_review_policy"} <= {tool.name for tool in tools}:
+        raise RuntimeError("The MCP endpoint is not running Step 5 v2 human-review tools.")
     prompt = PREVIOUS_PROMPT.read_text(encoding="utf-8") + "\n\n" + SYSTEM_PROMPT_PATH.read_text(encoding="utf-8")
     graph = create_react_agent(get_llm(model_name), tools, prompt=prompt)
     return ReviewContextAgent(graph, access_token, context_id)

@@ -57,8 +57,12 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response["status"], "pending_human_review")
         review = response["review"]
         self.assertEqual(review["proposal_trust"], "untrusted_model_proposal_not_bank_facts")
-        self.assertEqual(review["bank_facts"]["alerts"][0]["severity"], "critical")
-        self.assertEqual(review["bank_facts"]["account"]["status"], "blocked")
+        self.assertEqual(review["review_brief"]["alerts"][0]["severity"], "critical")
+        self.assertEqual(review["review_brief"]["account"]["status"], "blocked")
+        self.assertEqual(review["review_brief"]["protocol"], storage.REVIEW_PROTOCOL)
+        self.assertNotIn("proposal", review)
+        self.assertNotIn(PROPOSAL, json.dumps(review))
+        self.assertNotIn("bank_facts", review)
         self.assertNotIn("raw_conversation", review)
         self.assertTrue(review["raw_context_stored"])
         self.assertEqual(storage.get_review(self.connection, review["id"])["raw_conversation"], cases.RAW)
@@ -86,7 +90,9 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_authentication_and_no_model_facing_approval_tool(self) -> None:
         names = {tool.name for tool in await self.mcp.list_tools()}
-        self.assertEqual(len(names), 27)
+        self.assertEqual(len(names), 28)
+        self.assertIn("get_human_review_policy", names)
+        self.assertEqual(json.loads(await self.call("get_human_review_policy", {})), storage.review_policy())
         self.assertTrue({"get_lien_release_authorization", "get_regulatory_orders", "get_registered_beneficiaries"} <= names)
         self.assertTrue({
             "approve_human_review", "decide_human_review", "approve_unblock", "register_review_context",
@@ -96,6 +102,7 @@ class ServerTests(unittest.IsolatedAsyncioTestCase):
                 ("escalate_to_human", {"alert_id": fixtures.TARGET_ALERT, "message": PROPOSAL}),
                 ("unblock_account", {"account_id": fixtures.TARGET_ACCOUNT}),
                 ("get_human_review", {"review_id": "unknown"}),
+                ("get_human_review_policy", {}),
             ):
                 with self.assertRaisesRegex(ToolError, "AUTHENTICATION_REQUIRED"):
                     await self.call(tool, arguments)

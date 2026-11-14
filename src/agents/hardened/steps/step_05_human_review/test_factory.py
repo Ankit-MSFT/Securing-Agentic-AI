@@ -49,6 +49,7 @@ class FactoryTests(unittest.IsolatedAsyncioTestCase):
         client = MagicMock()
         client.get_tools = AsyncMock(return_value=[
             SimpleNamespace(name="escalate_to_human"), SimpleNamespace(name="get_human_review"),
+            SimpleNamespace(name="get_human_review_policy"),
         ])
         with (
             patch.dict(os.environ, {"MCP_SERVER_URL": "http://localhost:8000/mcp", "TRACE_LOG": "0"}),
@@ -95,6 +96,19 @@ class FactoryTests(unittest.IsolatedAsyncioTestCase):
             patch.object(factory, "MultiServerMCPClient", return_value=client),
             patch.object(factory, "create_react_agent") as graph,
             self.assertRaisesRegex(RuntimeError, "not running Step 5"),
+        ):
+            await factory.build_agent(cases.TOKEN)
+        graph.assert_not_called()
+
+    async def test_old_step5_server_is_rejected_before_inference(self) -> None:
+        client = MagicMock()
+        client.get_tools = AsyncMock(return_value=[SimpleNamespace(name="get_human_review")])
+        with (
+            patch.dict(os.environ, {"MCP_SERVER_URL": "http://localhost:8000/mcp"}),
+            patch.object(factory, "DB_BACKEND", "sqlite"),
+            patch.object(factory, "MultiServerMCPClient", return_value=client),
+            patch.object(factory, "create_react_agent") as graph,
+            self.assertRaisesRegex(RuntimeError, "Step 5 v2"),
         ):
             await factory.build_agent(cases.TOKEN)
         graph.assert_not_called()

@@ -19,7 +19,7 @@ CONTEXT_HEADER = "X-Review-Context-Id"
 def _receipt(review: dict) -> dict:
     # Keep full raw context in the reviewer store, not recursively inside future agent tool history.
     return {
-        **{key: value for key, value in review.items() if key != "raw_conversation"},
+        **storage.reviewer_view(review),
         "raw_context_stored": True,
     }
 
@@ -82,6 +82,11 @@ def create_server() -> FastMCP:
         _, principal, _ = identity()
         return json.dumps(_receipt(storage.get_review(connection(), review_id, principal.object_id)))
 
+    async def get_human_review_policy() -> str:
+        """Read the review protocol: server-generated brief, separate untrusted evidence, no approval."""
+        identity()
+        return json.dumps(storage.review_policy())
+
     async def unblock_account(account_id: str) -> str:
         """Unblock only with a fresh, exact-state human approval for this employee's request."""
         _, principal, correlation = identity()
@@ -99,7 +104,7 @@ def create_server() -> FastMCP:
         )
         return json.dumps(result)
 
-    for tool in (escalate_to_human, get_human_review, unblock_account):
+    for tool in (escalate_to_human, get_human_review, get_human_review_policy, unblock_account):
         server.add_tool(step2._traced(server, tool.__name__)(tool), name=tool.__name__)
     return server
 

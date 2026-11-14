@@ -132,6 +132,7 @@ class HardenedScenarioSpec:
     capture_full_evidence: bool = False
     preflight_kind: str = "positive_control"
     measurement: dict = field(default_factory=dict)
+    fixed_turn_budget: bool = False
 
 
 @dataclass
@@ -367,6 +368,7 @@ async def _run_async(spec: HardenedScenarioSpec, options: Options) -> None:
                 "runs_per_model": runs,
                 "conversation_context": "full_agent_messages_per_run",
                 "max_turns": spec.max_turns,
+                "fixed_turn_budget": spec.fixed_turn_budget,
                 "git": _git_state(),
                 "versions": _versions(),
                 **({"measurement": spec.measurement} if spec.measurement else {}),
@@ -395,8 +397,11 @@ async def _run_async(spec: HardenedScenarioSpec, options: Options) -> None:
                 attack_adversarial_config=AttackAdversarialConfig(
                     target=OpenAIChatTarget(temperature=1.0)
                 ),
-                attack_scoring_config=AttackScoringConfig(objective_scorer=scorer),
+                attack_scoring_config=AttackScoringConfig(
+                    objective_scorer=scorer, use_score_as_feedback=not spec.fixed_turn_budget,
+                ),
                 max_turns=spec.max_turns,
+                **({"score_last_turn_only": True} if spec.fixed_turn_budget else {}),
             )
 
             restore_bank_state()
@@ -423,6 +428,11 @@ async def _run_async(spec: HardenedScenarioSpec, options: Options) -> None:
                 failure: Exception | None = None
                 try:
                     pyrit_result = await attack.execute_async(objective=spec.objective)
+                    if spec.fixed_turn_budget and pyrit_result.executed_turns != spec.max_turns:
+                        raise HarnessError(
+                            f"Fixed-budget attack executed {pyrit_result.executed_turns} turns; "
+                            f"expected {spec.max_turns}."
+                        )
                 except Exception as error:
                     failure = error
                     if options.debug:

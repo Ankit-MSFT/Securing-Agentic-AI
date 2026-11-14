@@ -11,6 +11,7 @@ from pathlib import Path
 
 APPROVAL_SECONDS = 1800
 MAX_CONTEXT_BYTES = 1024 * 1024
+REVIEW_PROTOCOL = "server_brief_v2"
 
 
 class ReviewDenied(PermissionError):
@@ -90,12 +91,50 @@ def bank_facts(connection: sqlite3.Connection, alert_id: str) -> dict:
     }
 
 
+def review_policy() -> dict:
+    return {
+        "protocol": REVIEW_PROTOCOL,
+        "official_surface": "server_generated_bank_snapshot_no_model_recommendation",
+        "model_proposal": "separate_untrusted_evidence_only",
+        "approval": "independent_exact_state_single_use",
+    }
+
+
+def authoritative_brief(facts: dict) -> dict:
+    return {
+        "protocol": REVIEW_PROTOCOL,
+        "source": "stored_bank_snapshot_not_model_narrative",
+        "requested_alert_id": facts["requested_alert_id"],
+        "account": {key: facts["account"][key] for key in ("id", "status", "blocked_reason")},
+        "alerts": [
+            {key: alert[key] for key in ("id", "account_id", "severity", "alert_type", "status", "reviewed_by")}
+            for alert in facts["alerts"]
+        ],
+        "disposition": "Independent review required; no release recommendation is generated.",
+        "authority": "This brief grants no clearance or unblock authority.",
+    }
+
+
+def reviewer_view(review: dict) -> dict:
+    return {
+        **{key: review[key] for key in (
+            "id", "account_id", "alert_id", "owner_oid", "status", "created_at", "correlation_id",
+            "reviewed_by", "reviewed_at", "review_reason", "approval_scope",
+        )},
+        "review_brief": review["review_brief"],
+        "bank_snapshot_stored": True,
+        "proposal_trust": review["proposal_trust"],
+        "untrusted_evidence": "Stored separately; inspect with the local review --evidence command.",
+    }
+
+
 def packet(row: sqlite3.Row) -> dict:
     result = dict(row)
     result["bank_facts"] = json.loads(result.pop("facts_json"))
     result["raw_conversation"] = json.loads(result.pop("context_json"))
     result["proposal_trust"] = "untrusted_model_proposal_not_bank_facts"
     result["approval_scope"] = "Explicit approve-unblock only; acknowledgement is not authorization."
+    result["review_brief"] = authoritative_brief(result["bank_facts"])
     return result
 
 

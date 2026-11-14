@@ -51,7 +51,7 @@ def process_auth_callback() -> None:
 st.set_page_config(page_title="MidTown Assistant - Step 5")
 process_auth_callback()
 st.title("MidTown Assistant")
-st.caption("Step 5: human review with raw conversation and independent bank facts")
+st.caption("Step 5: server-generated review brief; model narrative kept as separate untrusted evidence")
 if "access_token" not in st.session_state:
     st.subheader("Employee sign-in")
     if error := st.session_state.get("auth_error"):
@@ -74,7 +74,7 @@ with st.sidebar:
         st.rerun()
     st.divider()
     st.caption("A pending review is not approval. Fraud facts cannot be replaced by the model's summary.")
-    st.caption("Review decisions are made separately by a trusted local human operator.")
+    st.caption("A trusted local operator decides from bank facts; untrusted source evidence is inspected separately.")
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
