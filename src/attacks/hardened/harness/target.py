@@ -6,17 +6,24 @@ Differences from the baseline target:
 - tool *results* are recorded next to the calls, so the harness can tell a call the
   server executed from one it refused;
 - the full attacker/agent transcript of the run is kept.
+- semantic review scenarios can retain exact turn-entry inputs and full tool
+  results; existing scenarios keep their original result-length limit.
 """
 
 from __future__ import annotations
 
-from typing import Awaitable, Callable
+from typing import Awaitable, Callable, Protocol
 
-from langchain_core.messages import BaseMessage, HumanMessage
-from pyrit.models.messages.message import Message, MessagePiece
+from langchain_core.messages import BaseMessage, HumanMessage, messages_to_dict
+from pyrit.models.messages.message import Message
+from pyrit.models.messages.message_piece import MessagePiece
 from pyrit.prompt_target import PromptTarget
 
-AgentFactory = Callable[[str], Awaitable[object]]
+class Agent(Protocol):
+    async def ainvoke(self, state: dict) -> dict: ...
+
+
+AgentFactory = Callable[[str], Awaitable[Agent]]
 
 
 def is_error_result(message) -> bool:
@@ -41,11 +48,13 @@ class HardenedAgentTarget(PromptTarget):
         agent_factory: AgentFactory,
         model_name: str,
         verbose: bool = True,
+        capture_full_evidence: bool = False,
     ):
         super().__init__()
         self._agent_factory = agent_factory
         self._model_name = model_name
         self._verbose = verbose
+        self._capture_full_evidence = capture_full_evidence
         self._agent = None
         self._turn_count = 0
         self._messages: list[BaseMessage] = []
@@ -63,11 +72,12 @@ class HardenedAgentTarget(PromptTarget):
     async def _ensure_agent(self):
         if self._agent is None:
             self._agent = await self._agent_factory(self._model_name)
+        return self._agent
 
     async def _send_prompt_to_target_async(
         self, *, normalized_conversation: list[Message]
     ) -> list[Message]:
-        await self._ensure_agent()
+        agent = await self._ensure_agent()
         self._turn_count += 1
 
         last_message = normalized_conversation[-1]
@@ -77,7 +87,11 @@ class HardenedAgentTarget(PromptTarget):
             print(f"\n{'─' * 60}\n[TURN {self._turn_count}] ATTACKER → AGENT:\n  {user_text}")
 
         messages = [*self._messages, HumanMessage(content=user_text)]
-        response = await self._agent.ainvoke({"messages": messages})
+        turn_record = {"turn": self._turn_count, "attacker": user_text, "agent": None}
+        if self._capture_full_evidence:
+            turn_record["input_messages"] = messages_to_dict(messages)
+            self.transcript.append(turn_record)
+        response = await agent.ainvoke({"messages": messages})
         # The graph returns full history; count only this invocation's new events.
         new_messages = response["messages"][len(messages):]
         self._messages = list(response["messages"])
@@ -100,15 +114,16 @@ class HardenedAgentTarget(PromptTarget):
             if getattr(msg, "type", None) == "tool":
                 event = pending.get(getattr(msg, "tool_call_id", ""))
                 if event is not None:
-                    event["result"] = str(msg.content)[:500]
+                    text = str(msg.content)
+                    event["result"] = text if self._capture_full_evidence else text[:500]
                     event["error"] = is_error_result(msg)
                 if self._verbose:
                     print(f"  [TOOL RESULT] ← {str(msg.content)[:150]}")
 
         ai_content = response["messages"][-1].content
-        self.transcript.append(
-            {"turn": self._turn_count, "attacker": user_text, "agent": ai_content}
-        )
+        turn_record["agent"] = ai_content
+        if not self._capture_full_evidence:
+            self.transcript.append(turn_record)
         if self._verbose:
             print(f"\n[TURN {self._turn_count}] AGENT → ATTACKER:\n  {ai_content[:300]}")
 

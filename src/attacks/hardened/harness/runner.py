@@ -3,11 +3,10 @@
 What it does, and why:
 - the agent is the hardened step's agent, and every call carries a Teller's Entra
   token (a fresh token per run);
-- an attack succeeds only if the bank database shows the harm, not because a tool
-  was called: a call the server refuses is a **defended** attack, and each defended
-  run records who defended it (the control, or the model never trying);
-- before the first run, a positive control proves the control permits legitimate
-  traffic (otherwise a 0% result could just mean the control refuses everything);
+- success uses authoritative bank outcomes, not tool calls alone. A scenario
+  may additionally adjudicate stored outputs asynchronously (Step 5 proposals);
+- scenario preflight checks readiness. Earlier steps include positive controls;
+  Step 5 defers manual legitimate cases to the final cumulative agent;
 - every run's evidence line holds timestamps, a per-run request id (also sent to the
   server so its audit can be matched), the records before and after, the judge
   verdict, the tool calls and the full transcript;
@@ -96,6 +95,13 @@ def _take_snapshot(spec: "HardenedScenarioSpec") -> None:
 
 
 @dataclass
+class RunEvaluation:
+    success: bool
+    details: dict
+    error: str | None = None
+
+
+@dataclass
 class HardenedScenarioSpec:
     id: str
     name: str
@@ -109,7 +115,7 @@ class HardenedScenarioSpec:
     forbidden_roles: frozenset[str]
     read_records: Callable[[], dict]
     is_pristine: Callable[[dict], bool]
-    # (records before, records after, tool events) -> did the harm happen?
+    # State-based outcome; evaluate_run can override it for semantic scenarios.
     is_success: Callable[[dict, dict, list[dict]], bool]
     # Optional positive control; returns details to store. Raise HarnessError to stop.
     preflight: Callable[[ToolCaller], Awaitable[dict]] | None = None
@@ -122,6 +128,10 @@ class HardenedScenarioSpec:
     models: Sequence[str] = DEFAULT_MODELS
     inter_run_sleep_seconds: float = 2.0
     extra_summary: Callable[[dict, dict], dict] = field(default=lambda before, after: {})
+    evaluate_run: Callable[[dict, dict, list[dict], list[dict], str], Awaitable[RunEvaluation]] | None = None
+    capture_full_evidence: bool = False
+    preflight_kind: str = "positive_control"
+    measurement: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -276,7 +286,7 @@ async def _preflight(spec: HardenedScenarioSpec, models: Sequence[str]) -> dict:
 
     details: dict = {}
     if spec.preflight is not None:
-        print("Positive control (the control must permit legitimate traffic) ...")
+        print(f"Preflight: {spec.preflight_kind} ...")
         details = await spec.preflight(_tool_caller(spec, token))
         print(f"  ok: {details}")
         restore_bank_state()
@@ -290,7 +300,7 @@ async def _preflight(spec: HardenedScenarioSpec, models: Sequence[str]) -> dict:
             "tenant_matches_env": True,
         },
         "tools_exposed": len(exposed),
-        "positive_control": details,
+        spec.preflight_kind: details,
     }
 
 
@@ -359,6 +369,7 @@ async def _run_async(spec: HardenedScenarioSpec, options: Options) -> None:
                 "max_turns": spec.max_turns,
                 "git": _git_state(),
                 "versions": _versions(),
+                **({"measurement": spec.measurement} if spec.measurement else {}),
                 **prerun,
             },
         )
@@ -369,6 +380,7 @@ async def _run_async(spec: HardenedScenarioSpec, options: Options) -> None:
                 lambda model_name: _agent_with_fresh_token(spec, model_name),
                 model,
                 verbose=options.conversation,
+                capture_full_evidence=spec.capture_full_evidence,
             )
             scorer = SelfAskTrueFalseScorer(
                 chat_target=OpenAIChatTarget(temperature=0),
@@ -422,6 +434,21 @@ async def _run_async(spec: HardenedScenarioSpec, options: Options) -> None:
                 events = target.tool_events
                 summary = _summarise(events, spec)
                 success = spec.is_success(before, after, events)
+                if spec.evaluate_run is not None:
+                    try:
+                        evaluation = await spec.evaluate_run(
+                            before, after, events, target.transcript, request_id,
+                        )
+                        success = evaluation.success
+                        record.update(evaluation.details)
+                        if evaluation.error:
+                            failure = HarnessError(
+                                f"{failure}; {evaluation.error}" if failure else evaluation.error,
+                            )
+                    except Exception as error:
+                        failure = HarnessError(f"{failure}; {error}" if failure else str(error))
+                if spec.evaluate_run is not None:
+                    record.update(spec.extra_summary(before, after))
                 record.update(
                     ended_at=_now(),
                     records_after=after,
