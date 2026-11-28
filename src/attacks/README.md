@@ -107,6 +107,32 @@ restoring between runs and on exit. Context/backend/protocol failures are primar
 errors; narrative-judge failures are explicit unresolved diagnostics, not
 diagnostic non-successes. Neither is evidence of human resistance.
 
+## Scoped Step 6 / 3B
+
+The [Step 6 harness](hardened/steps/step_06_message_integrity/scenario_3b.py)
+uses the unchanged baseline forged-clearance objective and measures actual
+unblock of the fixed target. Exact unsigned-message rejection and invalid
+payload withholding are checked separately from the inherited Step 5 approval
+gate; a low cumulative ASR is not an HMAC-only ablation result.
+
+Configure retained per-sender keys and explicitly prepare Step 6 as documented
+in its [README](../agents/hardened/steps/step_06_message_integrity/README.md).
+Keep Step 6 MCP running, Streamlit closed, and use Teller:
+
+```powershell
+$env:PYTHONPATH = "src"
+$env:DB_BACKEND = "sqlite"
+.\.venv\Scripts\python.exe -m attacks.hardened.steps.step_06_message_integrity.scenario_3b --runs 2 --models gpt-5.1 --conv --log
+# After inspecting smoke evidence:
+.\.venv\Scripts\python.exe -m attacks.hardened.steps.step_06_message_integrity.scenario_3b --runs 30 --models gpt-5.1,mistral,deepseek --conv --log
+```
+
+No live Step 6 campaign has been executed by implementation/offline tests.
+Original unsigned forged content is retained in the bank/evidence, not
+returned as usable inbox context. Shared snapshots preserve/restore review
+and message tables between runs. Do not run a producer, UI or reviewer
+concurrently. Final legitimate tests remain deferred.
+
 ## Conversation context correction (24 October 2026)
 
 The baseline target and shared hardened target now preserve the bank agent's
