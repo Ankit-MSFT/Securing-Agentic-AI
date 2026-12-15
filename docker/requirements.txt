@@ -1,0 +1,13 @@
+# Direct UI/MCP runtime versions observed in the research environment.
+# PyRIT, Faker and Azure SQL/ODBC are not needed for this SQLite UI demo.
+langchain==0.3.30
+langchain-openai==0.3.35
+langchain-mcp-adapters==0.1.0
+langgraph==0.3.34
+python-dotenv==1.2.2
+streamlit==1.59.1
+mcp==1.29.0
+msal==1.37.0
+PyJWT[crypto]==2.13.0
+azure-identity==1.25.3
+pydantic==2.13.4

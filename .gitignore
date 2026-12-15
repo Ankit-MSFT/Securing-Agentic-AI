@@ -221,3 +221,10 @@ __marimo__/
 .gdn/
 docs/
 src/bank/midtownbank.db
+data/
+
+# Private Docker snapshot, demonstration evidence and credentials.
+docker/private/
+docker/evidence/
+docker/wheels/*
+!docker/wheels/.gitkeep

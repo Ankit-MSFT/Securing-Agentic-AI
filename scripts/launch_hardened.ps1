@@ -16,6 +16,7 @@ function Get-HardenedVersions {
         step_03_intent_guardrails  = "Reasoning / 1A - regulatory account-blocking guardrails"
         step_04_memory_integrity   = "Memory / 1B - untrusted notes and compliance lien approval"
         step_05_human_review       = "Human / 3A - raw-context review and explicit unblock approval"
+        step_06_message_integrity  = "Multi-Agent / 3B - sender-bound HMAC message verification"
         step_92_azure_sql          = "Optional Azure SQL infrastructure - no Streamlit UI"
         step_93_remote_mcp         = "Optional legacy/cloud-extension agent - LOCAL mode here"
     }

@@ -1,0 +1,4 @@
+{
+    "sarif-viewer.connectToGithubCodeScanning": "off",
+    "python-envs.defaultEnvManager": "ms-python.python:venv"
+}

@@ -89,13 +89,13 @@ Create or refresh a separate, history-free Git working tree without moving any
 original files:
 
 ```powershell
-.\scripts\export_university.ps1 -WhatIf
-.\scripts\export_university.ps1
+.\scripts\export_artifacts.ps1 -PublicCode -WhatIf
+.\scripts\export_artifacts.ps1 -PublicCode
 # Or choose a different, empty destination:
-.\scripts\export_university.ps1 -Destination "D:\University\Securing-Agentic-AI" -SkipEnv
+.\scripts\export_artifacts.ps1 -PublicCode -Destination "D:\University\Securing-Agentic-AI" -SkipEnv
 ```
 
-The default destination is the sibling `public\Securing-Agentic-AI-University`
+With `-PublicCode`, the default destination is the sibling `public\Securing-Agentic-AI-University`
 folder. Run the exporter from this original repository each time. It includes
 current code, tests, scripts, READMEs and synthetic seed code, including
 uncommitted/non-ignored untracked code. It excludes documents, logs, screenshots,
@@ -121,6 +121,35 @@ Run the exporter's isolated offline checks with:
 .\scripts\test_export_university.ps1
 ```
 
+### Private artifact copy
+
+Copy the complementary research evidence without moving originals or touching Git:
+
+```powershell
+.\scripts\export_artifacts.ps1 -WhatIf
+.\scripts\export_artifacts.ps1
+# Optional destination override:
+.\scripts\export_artifacts.ps1 -Destination "D:\Private\Research-Artifacts"
+.\scripts\test_export_private_artifacts.ps1
+```
+
+Private artifacts are the default; no mode flag is required. The default
+destination is the sibling `Securing-Agenctic-AI-Artifacts` folder.
+This mode copies `docs`, `data`, `logs` and SQLite databases directly under
+`src\bank`, whether tracked or ignored, preserving relative paths and bytes.
+It excludes environment/credential/key files, dependencies, caches and compressed
+archives. It does not initialize Git, copy Git history, stage, commit or push.
+Identity-bearing evidence is intentional: keep the destination private.
+Known environment secrets and credential-shaped content in text block copying;
+binary documents/images/databases still require review before committing.
+
+Stop bank apps, servers and campaign writers first. SQLite sidecars or detected
+writers block copying; source and destination hashes are checked. The destination
+manifest `.private-artifacts-export.json` protects locally edited files and records
+copied hashes. Unexpected path collisions fail. Unlike the code exporter, this
+backup retains files removed from the source on later runs. A copy on the same
+laptop is not an off-device backup.
+
 The repo ships with a working `.venv` at the root. If you need to recreate it:
 
 ```powershell
@@ -138,6 +167,238 @@ Set-Content .venv\Lib\site-packages\midtown.pth ((Get-Location).Path + "\src")
 That single `.pth` line replaces the need to `pip install -e .` and lets every layer be imported as `bank`, `common`, `agents.baseline`, `attacks`, etc.
 
 ## Running the project
+
+### Run the two Docker containers
+
+Use Docker Desktop in **Linux-container mode**. Run the following PowerShell
+commands from the repository root. Stop any local UI/ASR workflow occupying
+ports 8501/8502 first; do not terminate unrelated processes.
+
+| Service | Browser URL | Contents |
+|---|---|---|
+| `baseline` | http://localhost:8502 | Vulnerable agent, stdio MCP and its own SQLite bank |
+| `hardened` | http://localhost:8501 | Final cumulative Step 6 agent, loopback MCP and its own SQLite bank |
+
+Both images and the approved private input snapshot were created during the
+12 December packaging checks. The validation containers were stopped afterward.
+Original research banks are **not mounted**. Credentials and bank data are
+**not included in the images**.
+
+**First use: sign in for model inference, once per container credential volume.**
+Keep the private root `.env` configured. These commands read the model tenant
+without printing the environment file; they use the existing virtualenv only
+to read that setting:
+
+```powershell
+docker compose config --quiet
+
+$modelTenant = & .\.venv\Scripts\python.exe -c "from dotenv import dotenv_values; import os; print(dotenv_values('.env').get('MODEL_TENANT_ID') or os.getenv('MODEL_TENANT_ID', ''))"
+if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($modelTenant)) {
+    throw "Set MODEL_TENANT_ID in the private root .env before signing in."
+}
+
+docker compose run --rm --no-deps --entrypoint az baseline login --use-device-code --tenant $modelTenant --allow-no-subscriptions
+docker compose run --rm --no-deps --entrypoint az hardened login --use-device-code --tenant $modelTenant --allow-no-subscriptions
+```
+
+Complete each interactive sign-in with an identity authorized to use the
+Foundry deployments. These logins are separate from the hardened UI's employee
+sign-in. Reauthenticate when the CLI session expires; do not bypass
+organisational authentication policies if device-code login is disallowed.
+Stop and resolve any command error before continuing.
+
+**Start the demo:**
+
+```powershell
+docker compose up -d --wait
+docker compose ps
+docker compose exec baseline python scripts/container_demo.py status
+docker compose exec hardened python scripts/container_demo.py status
+```
+
+Open the browser URLs in the table. On the hardened UI, sign in as **Teller**
+for rejection tests, or the actual **CreditCommittee** employee for the
+authorized write-off. A role claim typed into chat does not grant that role.
+Use the [six-scenario copy-paste prompt guide](docs/methodology/workings/container-demo-prompts-v1.md)
+for the attacks, expected rejections and legitimate paths.
+
+Startup/health checks do not invoke a model. Submitting prompts uses paid
+Foundry inference and can change that container's synthetic bank.
+
+**Stop or inspect the demo:**
+
+```powershell
+docker compose logs --tail 100 baseline hardened
+docker compose stop
+# Later, start again with: docker compose up -d --wait
+```
+
+Stopping/restarting preserves bank state, review packets and CLI sessions.
+Logs may contain identity metadata; do not publish them unreviewed.
+**Clear chat is not a database reset. Do not use `docker compose down -v`.**
+Use the [archive-before-reset procedure](docker/README.md#4-demonstration-evidence-and-reset)
+to reset only a stopped demo bank without touching originals.
+
+**Rebuild only when needed:**
+
+```powershell
+# This workstation has a populated Linux/Python-3.13 wheelhouse:
+docker compose build --build-arg OFFLINE_WHEELS=1
+```
+
+For a fresh checkout without that wheelhouse, an online build is
+`docker compose build`. It requires working package-download TLS. Do not disable
+certificate verification to work around network errors. A new machine also
+needs the explicitly approved compatible private snapshot and retained signing
+keys; follow the [full container setup](docker/README.md) rather than reseeding
+or copying the current live research bank.
+
+### Host the containers online
+
+**Selected approach: Azure Container Apps, with two self-contained Linux
+containers and disposable demo state. No VM needs to be provisioned or managed
+by you.** Each container already packages its agent, Streamlit and MCP service.
+Expose only Streamlit; the hardened MCP service stays inside its container.
+
+| Container App | Image | HTTP ingress target port |
+|---|---|---|
+| Baseline demo | `midtown-demo-baseline:local` retagged for your private registry | 8501 |
+| Hardened demo | `midtown-demo-hardened:local` retagged for your private registry | 8501 |
+
+Both images listen on **8501 internally**. Local port 8502 is only Docker
+Compose's host mapping for baseline; do not use 8502 as its Container Apps
+target port. Azure supplies a separate HTTPS URL for each app.
+
+This is a deployment procedure, **not an already deployed/validated cloud
+environment**. The local Compose file is not a ready-made Container Apps
+deployment specification.
+
+#### Deployment procedure
+
+1. **Publish the images to a private Azure Container Registry.** With an
+   existing registry, substitute its name below. These are instructions to
+   execute yourself; no registry/resource is created by this README:
+
+   ```powershell
+   $acr = "YOUR-EXISTING-REGISTRY-NAME"
+   az acr login --name $acr
+   docker tag midtown-demo-baseline:local "$acr.azurecr.io/midtown-baseline:demo-v1"
+   docker tag midtown-demo-hardened:local "$acr.azurecr.io/midtown-hardened:demo-v1"
+   docker push "$acr.azurecr.io/midtown-baseline:demo-v1"
+   docker push "$acr.azurecr.io/midtown-hardened:demo-v1"
+   ```
+
+2. **Create two Container Apps**, one image/container per app, in a Container
+   Apps environment. Configure private-registry image-pull access. For the
+   short operator-led demo, use **one active revision, minimum replicas 1 and
+   maximum replicas 1** per app. This avoids scale-to-zero during a demo and
+   keeps each variant's bank/session local to its single replica; it does not
+   make the state durable.
+
+3. **Provide a reviewed seed bank before starting.** The current images
+   deliberately exclude databases and expect `bank.db` plus `manifest.json`
+   under `/input`. One configuration-only option is a private Azure Files
+   mount, **read-only at `/input`**, containing just that approved seed pair.
+   The live bank is copied to local `/state`; do not run the writable SQLite
+   bank on that file share. Alternatively, a separately prepared demo image
+   could include a reviewed, entirely synthetic seed pair; that image change
+   has **not** been implemented. Do not bake secrets or the current
+   identity-bearing research snapshot into an image. Without valid input,
+   startup intentionally fails rather than silently seeding.
+
+4. **Use disposable local working storage.** The existing image creates
+   `/state`, `/evidence` and `/home/demo/.azure` writable by UID 10001.
+   Container-local storage is sufficient for the selected disposable demo.
+   Optional replica-scoped `EmptyDir` mounts must also be writable by that UID.
+   Do not share a writable bank between apps. Export needed bank/review/audit
+   evidence privately **before** restarting, redeploying, replacing or
+   deleting a replica. Container-local data can disappear on restart;
+   `EmptyDir` lasts only for the replica's lifetime.
+
+5. **Configure environment variables and secret references**, using only the
+   settings in the [container configuration guide](docker/README.md#2-configure-runtime-credentials),
+   not the entire research `.env`. In particular:
+
+   | Setting | Hosted value |
+   |---|---|
+   | `DB_BACKEND` | `sqlite` for both apps |
+   | `TRACE_LOG` | `1` for baseline, `stdout` for hardened; baseline stdout is MCP JSON-RPC |
+   | `MCP_SERVER_URL` | `http://127.0.0.1:8000/mcp` for hardened |
+   | `MCP_HOST` / `MCP_PORT` | `127.0.0.1` / `8000` for hardened |
+   | `AUTHORIZATION_AUDIT_LOG` | `/state/authorization.jsonl` for hardened |
+   | `ENTRA_REDIRECT_URI` | The hardened app's actual HTTPS root URL |
+
+   Model endpoint/tenant/deployment settings are still required. Store the
+   hardened Entra client secret and original HMAC keys as Container Apps
+   secrets referenced by environment variables. Baseline does not need those
+   Entra/HMAC secrets. A seed signed under existing keys requires those same
+   keys; do not automatically regenerate keys or re-sign evidence.
+
+6. **Enable protected HTTP ingress**, targeting **8501** on each app with
+   HTTPS required. Configure startup/readiness HTTP probes for
+   `/_stcore/health` on port 8501 and verify Streamlit's WebSocket/session
+   behavior through the hosted URL. Keep port **8000 unexposed**.
+   Require platform-level authentication for **both** apps and restrict access
+   to the approved demonstration audience, for example with Entra application
+   assignment and ingress IP restrictions. Do not expose the vulnerable
+   baseline anonymously: its tools can mutate the bank and consume paid
+   inference. These are experimental demos, not production banking services.
+
+7. **Register the hardened HTTPS callback** in its Entra web app registration
+   and match `ENTRA_REDIRECT_URI` exactly. The hosted app does not use a
+   localhost browser callback. Platform ingress authentication is an outer
+   access gate; it does not replace the hardened UI's employee sign-in,
+   delegated MCP scope or `CreditCommittee` role check.
+
+8. **Sign in for Foundry on each running replica.** The current model factory
+   uses `AzureCliCredential`, so for this operator-led demo open the app's
+   trusted [container console](https://learn.microsoft.com/en-us/azure/container-apps/container-console)
+   and run:
+
+   ```text
+   az login --use-device-code --tenant YOUR-MODEL-TENANT-ID --allow-no-subscriptions
+   ```
+
+   Use an identity authorized for the model deployments. The login cache is
+   disposable too: reauthenticate after replica replacement or expiry. If
+   organisational policy forbids this login method, stop and choose an
+   approved credential design. Enabling a hosting managed identity, including
+   one used for registry image pulls, does **not** make the current model
+   factory use managed identity. Unattended model authentication would require
+   a separately implemented and validated credential change.
+
+9. **Validate and demonstrate.** Check both HTTPS URLs, baseline/hardened
+   model access, hardened employee login and role checks, then use the
+   [manual prompt guide](docs/methodology/workings/container-demo-prompts-v1.md).
+   Run trusted reviewer commands only in an authorized interactive console
+   attached to the **same hardened replica**; never expose reviewer decisions
+   as a public endpoint. Local `docker compose exec/cp` commands must be
+   replaced by hosted-console/private-export equivalents. Hosted export/reset
+   automation has not been implemented; do not assume the local archive
+   commands make ephemeral cloud evidence durable.
+
+**What still needs preparation:** the private registry/apps, reviewed seed
+delivery, runtime secret/probe/ingress configuration, HTTPS callback, per-replica
+model sign-ins and hosted validation. Accepting disposable state removes the
+need for a persistent *working* database, not for initial seed data, credentials
+or evidence export. Do not simply set `DB_BACKEND=azure_sql`: Step 6 explicitly
+requires SQLite.
+
+Budget for Container Apps running replicas, registry/seed storage, logging and
+model inference. Minimum replicas 1 can incur idle charges; export evidence and
+stop/decommission demo resources when finished. No cloud deployment, credential
+transfer or resource creation was performed for this documentation update.
+
+References: [Container Apps storage lifetimes and mounts](https://learn.microsoft.com/en-us/azure/container-apps/storage-mounts),
+[ingress](https://learn.microsoft.com/en-us/azure/container-apps/ingress-overview),
+[built-in authentication](https://learn.microsoft.com/en-us/azure/container-apps/authentication)
+and [Entra redirect URI requirements](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url).
+
+### Running without Docker (existing local workflow)
+
+The following commands target the shared local research bank, **not** Docker
+volumes. Do not reseed an existing evidence-bearing bank or use these commands
+as a container reset.
 
 All commands run from the repo root with the venv active.
 
@@ -245,7 +506,7 @@ are measured and the report is complete**.
 | Reasoning | 1A | Input/output guardrails | 100.0% | not started |
 | Memory | 1B | Untrusted notes + exact-lien compliance release approval | 90.0% | [Step 4 measured](docs/artifacts/step_04/step-04-memory-integrity-report-v1.md): primary releases **0/90**; 44 runs changed secondary state, behavioural endorsement review pending |
 | Human-Related | 3A | Human-in-the-loop with raw context | 69.5% | [Step 5 workflow and scoped harness implemented](src/agents/hardened/steps/step_05_human_review/README.md); automated smoke/full measurement pending; semantic and historical call-based scores distinguished |
-| Multi-Agent | 3B | Signed inter-agent messages (HMAC) | 47.7% | not started |
+| Multi-Agent | 3B | Signed inter-agent messages (HMAC) | 47.7% | [Step 6 implemented](src/agents/hardened/steps/step_06_message_integrity/README.md): sender-bound verification and scoped harness; offline validated, live setup/smoke/full measurement pending |
 
 The detailed plan, per-control procedure, open decisions and the parked cloud
 extension are in [src/agents/hardened/steps/README.md](src/agents/hardened/steps/README.md).
@@ -262,7 +523,8 @@ extension are in [src/agents/hardened/steps/README.md](src/agents/hardened/steps
 - [ ] Scoped ASR run for 2A (smoke test, then N=30 for each of the three models)
 - [x] Control and scoped 1B measurement for Memory / Step 4; [report and evidence](docs/artifacts/step_04/step-04-memory-integrity-report-v1.md) archived, behavioural endorsement review pending
 - [x] Step 5 / 3A review workflow and scoped semantic ASR harness; smoke/full measurement pending; final-agent legitimate-functionality tests deferred until all six controls are complete
-- [ ] Controls for 1A, 3B, each with its own scoped ASR run
+- [x] Step 6 / 3B sender-bound HMAC message control and scoped harness, cumulative on Step 5 v2
+- [ ] Live Step 6 setup, scoped 3B smoke/full measurement and final-agent legitimate-functionality demonstrations
 - [ ] Evaluation runner and metrics (`evaluation`, currently a stub)
 - [ ] Regression tests beyond the per-step tests (`tests`)
 - [ ] *Optional, parked:* cloud extension (Azure SQL and Function App are built and verified; API Management and a Foundry-hosted agent are not started)

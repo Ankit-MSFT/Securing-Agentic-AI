@@ -44,7 +44,7 @@ function New-TestState {
 }
 
 $versions = @(Get-HardenedVersions)
-foreach ($number in @(1, 2, 3, 4, 5, 93)) {
+foreach ($number in @(1, 2, 3, 4, 5, 6, 93)) {
     Assert-True ((Resolve-HardenedVersion -Versions $versions -Selection "$number").CanLaunch) "Step $number discovered"
 }
 Assert-True ((Resolve-HardenedVersion -Versions $versions -Selection "04").Number -eq 4) "Leading-zero selection"

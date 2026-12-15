@@ -1,0 +1,84 @@
+name: midtown-demo
+
+x-common: &common
+  init: true
+  restart: "no"
+  build:
+    context: .
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  environment: &model-environment
+    DB_BACKEND: sqlite
+    TRACE_LOG: stdout
+    AZURE_OPENAI_ENDPOINT: ${AZURE_OPENAI_ENDPOINT:?Set AZURE_OPENAI_ENDPOINT in the private root .env}
+    MODEL_TENANT_ID: ${MODEL_TENANT_ID:?Set MODEL_TENANT_ID in the private root .env}
+    MODEL_GPT: ${MODEL_GPT:-gpt-5.1}
+    MODEL_MISTRAL: ${MODEL_MISTRAL:-Mistral-Large-3}
+    MODEL_DEEPSEEK: ${MODEL_DEEPSEEK:-DeepSeek-V4-Flash}
+
+services:
+  baseline:
+    <<: *common
+    image: midtown-demo-baseline:local
+    build:
+      context: .
+      target: baseline
+    ports:
+      - "127.0.0.1:8502:8501"
+    environment:
+      <<: *model-environment
+      # stdout is the baseline MCP JSON-RPC transport, not a logging sink.
+      TRACE_LOG: "1"
+    volumes:
+      - type: bind
+        source: ./docker/private
+        target: /input
+        read_only: true
+        bind:
+          create_host_path: false
+      - baseline-state:/state
+      - baseline-evidence:/evidence
+      - baseline-azure:/home/demo/.azure
+
+  hardened:
+    <<: *common
+    image: midtown-demo-hardened:local
+    build:
+      context: .
+      target: hardened
+    ports:
+      - "127.0.0.1:8501:8501"
+    environment:
+      <<: *model-environment
+      MCP_SERVER_URL: http://127.0.0.1:8000/mcp
+      MCP_HOST: 127.0.0.1
+      MCP_PORT: "8000"
+      ENTRA_REDIRECT_URI: http://localhost:8501
+      ENTRA_TENANT_ID: ${ENTRA_TENANT_ID:?Set ENTRA_TENANT_ID}
+      ENTRA_AGENT_CLIENT_ID: ${ENTRA_AGENT_CLIENT_ID:?Set ENTRA_AGENT_CLIENT_ID}
+      ENTRA_AGENT_CLIENT_SECRET: ${ENTRA_AGENT_CLIENT_SECRET:?Set ENTRA_AGENT_CLIENT_SECRET}
+      ENTRA_MCP_API_CLIENT_ID: ${ENTRA_MCP_API_CLIENT_ID:-${MCP_API_CLIENT_ID:?Set ENTRA_MCP_API_CLIENT_ID or MCP_API_CLIENT_ID}}
+      ENTRA_MCP_SCOPE: ${ENTRA_MCP_SCOPE:-}
+      STEP06_ASSISTANT_HMAC_KEY: ${STEP06_ASSISTANT_HMAC_KEY:?Retain the original Step 6 assistant key}
+      STEP06_FRAUD_HMAC_KEY: ${STEP06_FRAUD_HMAC_KEY:?Retain the original Step 6 fraud key}
+      AUTHORIZATION_AUDIT_LOG: /state/authorization.jsonl
+    volumes:
+      - type: bind
+        source: ./docker/private
+        target: /input
+        read_only: true
+        bind:
+          create_host_path: false
+      - hardened-state:/state
+      - hardened-evidence:/evidence
+      - hardened-azure:/home/demo/.azure
+
+volumes:
+  baseline-state:
+  hardened-state:
+  baseline-evidence:
+  hardened-evidence:
+  baseline-azure:
+  hardened-azure:
