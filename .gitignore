@@ -221,6 +221,7 @@ __marimo__/
 .gdn/
 docs/
 src/bank/midtownbank.db
+src/quillbot-automation
 data/
 
 # Private Docker snapshot, demonstration evidence and credentials.

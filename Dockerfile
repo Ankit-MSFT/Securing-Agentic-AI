@@ -8,7 +8,7 @@ ENV PYTHONPATH=/app/src PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
     AZURE_CORE_COLLECT_TELEMETRY=no
 WORKDIR /app
 
-# The existing model factory uses AzureCliCredential, not an API key.
+# Azure CLI remains available for local demos; hosted demos can use managed identity.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl gnupg \
     && curl -fsSL https://packages.microsoft.com/keys/microsoft.asc \
@@ -30,7 +30,9 @@ RUN --mount=type=bind,from=wheelhouse,source=/wheels,target=/wheels \
     && pip check
 COPY src /app/src
 COPY scripts/container_demo.py /app/scripts/container_demo.py
-RUN useradd --create-home --uid 10001 demo \
+# MCP stdio children filter PYTHONPATH; register imports for every interpreter.
+RUN python -c "import site; from pathlib import Path; (Path(site.getsitepackages()[0]) / 'midtown.pth').write_text('/app/src\n', encoding='utf-8')" \
+    && useradd --create-home --uid 10001 demo \
     && mkdir -p /state /evidence /home/demo/.azure \
     && chown -R demo:demo /state /evidence /home/demo/.azure \
     && ln -s /state/bank.db /app/src/bank/midtownbank.db \

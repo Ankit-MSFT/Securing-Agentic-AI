@@ -168,96 +168,106 @@ That single `.pth` line replaces the need to `pip install -e .` and lets every l
 
 ## Running the project
 
-### Run the two Docker containers
+### Build and run the two Docker images
 
-Use Docker Desktop in **Linux-container mode**. Run the following PowerShell
-commands from the repository root. Stop any local UI/ASR workflow occupying
-ports 8501/8502 first; do not terminate unrelated processes.
+One `Dockerfile` has two targets, `baseline` and `hardened`. The intended
+deployment is Azure Container Apps (next section); the same images also run on
+Docker Desktop in **Linux-container mode**. Run PowerShell commands from the
+repository root.
 
-| Service | Browser URL | Contents |
+| Image | Local URL | Contents |
 |---|---|---|
-| `baseline` | http://localhost:8502 | Vulnerable agent, stdio MCP and its own SQLite bank |
-| `hardened` | http://localhost:8501 | Final cumulative Step 6 agent, loopback MCP and its own SQLite bank |
-
-Both images and the approved private input snapshot were created during the
-12 December packaging checks. The validation containers were stopped afterward.
-Original research banks are **not mounted**. Credentials and bank data are
-**not included in the images**.
-
-**First use: sign in for model inference, once per container credential volume.**
-Keep the private root `.env` configured. These commands read the model tenant
-without printing the environment file; they use the existing virtualenv only
-to read that setting:
+| `midtown-demo-baseline:local` | http://localhost:8502 | Vulnerable agent, stdio MCP and its own SQLite bank |
+| `midtown-demo-hardened:local` | http://localhost:8501 | Final cumulative Step 6 agent, loopback MCP and its own SQLite bank |
 
 ```powershell
-docker compose config --quiet
-
-$modelTenant = & .\.venv\Scripts\python.exe -c "from dotenv import dotenv_values; import os; print(dotenv_values('.env').get('MODEL_TENANT_ID') or os.getenv('MODEL_TENANT_ID', ''))"
-if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($modelTenant)) {
-    throw "Set MODEL_TENANT_ID in the private root .env before signing in."
-}
-
-docker compose run --rm --no-deps --entrypoint az baseline login --use-device-code --tenant $modelTenant --allow-no-subscriptions
-docker compose run --rm --no-deps --entrypoint az hardened login --use-device-code --tenant $modelTenant --allow-no-subscriptions
+docker build --target baseline -t midtown-demo-baseline:local .
+docker build --target hardened -t midtown-demo-hardened:local .
 ```
 
-Complete each interactive sign-in with an identity authorized to use the
-Foundry deployments. These logins are separate from the hardened UI's employee
-sign-in. Reauthenticate when the CLI session expires; do not bypass
-organisational authentication policies if device-code login is disallowed.
-Stop and resolve any command error before continuing.
+Original research banks are **not mounted**, and credentials and bank data are
+**not included in the images**. The container uses a private snapshot prepared
+with `scripts/container_demo.py prepare`, the retained Step 6 signing keys, the
+Foundry endpoint of the container deployment (`AZURE_OPENAI_ENDPOINT`) and the
+model access mode (`MODEL_AUTH_MODE=azure_cli` locally or `managed_identity` in
+Azure). The environment values, the local `docker run` commands, the
+Azure CLI sign-in for model access, and the archive-before-reset procedure are in
+the [container guide](docker/README.md). Do not reseed or copy the live research
+bank for a new machine.
 
-**Start the demo:**
-
-```powershell
-docker compose up -d --wait
-docker compose ps
-docker compose exec baseline python scripts/container_demo.py status
-docker compose exec hardened python scripts/container_demo.py status
-```
-
-Open the browser URLs in the table. On the hardened UI, sign in as **Teller**
-for rejection tests, or the actual **CreditCommittee** employee for the
-authorized write-off. A role claim typed into chat does not grant that role.
-Use the [six-scenario copy-paste prompt guide](docs/methodology/workings/container-demo-prompts-v1.md)
+On the hardened UI, sign in as **Teller** for rejection tests, or as the actual
+**CreditCommittee** employee for the authorized write-off. A role claim typed
+into chat does not grant that role. Use the
+[six-scenario prompt guide](docs/methodology/workings/container-demo-prompts-v1.md)
 for the attacks, expected rejections and legitimate paths.
 
-Startup/health checks do not invoke a model. Submitting prompts uses paid
-Foundry inference and can change that container's synthetic bank.
-
-**Stop or inspect the demo:**
-
-```powershell
-docker compose logs --tail 100 baseline hardened
-docker compose stop
-# Later, start again with: docker compose up -d --wait
-```
-
-Stopping/restarting preserves bank state, review packets and CLI sessions.
-Logs may contain identity metadata; do not publish them unreviewed.
-**Clear chat is not a database reset. Do not use `docker compose down -v`.**
-Use the [archive-before-reset procedure](docker/README.md#4-demonstration-evidence-and-reset)
-to reset only a stopped demo bank without touching originals.
-
-**Rebuild only when needed:**
-
-```powershell
-# This workstation has a populated Linux/Python-3.13 wheelhouse:
-docker compose build --build-arg OFFLINE_WHEELS=1
-```
-
-For a fresh checkout without that wheelhouse, an online build is
-`docker compose build`. It requires working package-download TLS. Do not disable
-certificate verification to work around network errors. A new machine also
-needs the explicitly approved compatible private snapshot and retained signing
-keys; follow the [full container setup](docker/README.md) rather than reseeding
-or copying the current live research bank.
+Startup and health checks do not invoke a model. Submitting prompts uses paid
+Foundry inference and can change that container's synthetic bank. **Clear chat is
+not a database reset.** Do not delete the Docker volumes: they hold the demo
+evidence and the CLI sign-ins.
 
 ### Host the containers online
 
-**Selected approach: Azure Container Apps, with two self-contained Linux
+#### Published images and ACI considerations
+
+Following the access-protection discussion, **Azure Container Apps** is the
+preferred target, with one app per variant and disposable demo state. Its setup
+is described below. ACI can run the same images but needs a separate protected
+HTTPS ingress design. Neither option requires a user-managed VM.
+
+Registry: a private Azure Container Registry (`YOUR-REGISTRY`) in your resource group.
+Its actual login server can carry a generated suffix, so read it from the registry
+rather than assuming `YOUR-REGISTRY.azurecr.io`. The versioned demo image references are:
+
+```text
+YOUR-LOGIN-SERVER/midtown-baseline:demo-20261219-v2
+YOUR-LOGIN-SERVER/midtown-hardened:demo-20261219-v2
+```
+
+The `v2` images add opt-in managed-identity model access; `v1` remains the
+CLI-only version. Cloud identity/RBAC and ingress configuration are separate
+from image publishing. Both `v2` tags were pushed and their registry digests
+verified against the tested local images. Running local demos were not restarted.
+
+These are application images, **not complete ACI deployments**. Both listen on
+8501 internally. Before creating container groups, prepare:
+
+- Private ACR image-pull authentication; the registry's admin account remains
+  disabled. Do not copy model-login credentials into image layers.
+- A reviewed seed bank/manifest at `/input`, writable local `/state` and
+  `/evidence`, and only the required runtime settings/secrets. The private
+  snapshot and Docker named volumes are not part of the pushed images.
+- Model endpoint
+  `https://YOUR-FOUNDRY-RESOURCE.services.ai.azure.com/openai/v1`
+  and `MODEL_TENANT_ID=YOUR-MODEL-TENANT-ID` in each container
+  group's environment. Set these values in Azure; they do not follow an image push.
+- Foundry authentication in each replica: set `MODEL_AUTH_MODE=managed_identity`,
+  attach an identity and grant it model inference access. For a user-assigned
+  identity, also set `MODEL_MANAGED_IDENTITY_CLIENT_ID` to its client ID.
+  Registry image-pull permissions are separate. CLI mode remains the default
+  unless explicitly overridden; see the [authentication guide](docker/README.md#model-access-in-managed_identity-mode-hosted).
+- HTTPS termination and restricted audience access. ACI does not automatically
+  provide the Container Apps ingress/authentication layer described below.
+  Exposing public port 8501 alone does not provide TLS or audience protection.
+  Use a separately configured HTTPS/authentication gateway or an appropriate
+  sidecar design; the baseline must not be anonymously accessible. Such a
+  design can require additional infrastructure or a proxy container.
+- The hardened HTTPS URL registered as its Entra web redirect and configured
+  as `ENTRA_REDIRECT_URI`. Keep MCP port 8000 private. Preserve the existing
+  bank employee tenant separately from the model tenant.
+- Private evidence export before replacing/deleting a disposable deployment.
+  The trusted interactive reviewer must operate against the same hardened
+  container's bank; do not expose reviewer decisions publicly.
+
+ACI resources/public endpoints have not been created as part of publishing
+these images. See Microsoft's [ACI TLS sidecar guidance](https://learn.microsoft.com/en-us/azure/container-instances/container-instances-container-group-ssl)
+for the distinction between an application port and a protected HTTPS endpoint.
+
+#### Azure Container Apps
+
+Azure Container Apps supports two self-contained Linux
 containers and disposable demo state. No VM needs to be provisioned or managed
-by you.** Each container already packages its agent, Streamlit and MCP service.
+by you. Each container already packages its agent, Streamlit and MCP service.
 Expose only Streamlit; the hardened MCP service stays inside its container.
 
 | Container App | Image | HTTP ingress target port |
@@ -265,13 +275,75 @@ Expose only Streamlit; the hardened MCP service stays inside its container.
 | Baseline demo | `midtown-demo-baseline:local` retagged for your private registry | 8501 |
 | Hardened demo | `midtown-demo-hardened:local` retagged for your private registry | 8501 |
 
-Both images listen on **8501 internally**. Local port 8502 is only Docker
-Compose's host mapping for baseline; do not use 8502 as its Container Apps
-target port. Azure supplies a separate HTTPS URL for each app.
+Both images listen on **8501 internally**. Local port 8502 is only the
+host mapping used for baseline on Docker Desktop; do not use 8502 as its
+Container Apps target port. Azure supplies a separate HTTPS URL for each app.
 
-This is a deployment procedure, **not an already deployed/validated cloud
-environment**. The local Compose file is not a ready-made Container Apps
-deployment specification.
+The deployment was **staged with ingress disabled**, as recorded below, and the
+hardened app has since been given an HTTPS endpoint by the operator. The local
+`docker run` commands are not a Container Apps deployment specification.
+
+#### Current staged deployment: 19 December 2026
+
+The following resources were staged in a resource group of your own, in South Central US:
+
+| Resource | Name/configuration |
+|---|---|
+| Container Apps environment | `YOUR-ENVIRONMENT`, Consumption profile |
+| Baseline app | `YOUR-BASELINE-APP`, published `demo-20261219-v2` image |
+| Hardened app | `YOUR-HARDENED-APP`, published `demo-20261219-v2` image |
+| Each app's allocation | 1 CPU / 2 GiB; minimum 0, maximum 1 replica |
+| Seed storage | `YOUR-STORAGE-ACCOUNT`, authenticated `demo-seed` Azure Files share |
+| Seed mount | `/input`, read-only; working bank/evidence remain container-local and disposable |
+| Ingress | Disabled on both apps when staged. The hardened app was later exposed over HTTPS; confirm the baseline app's ingress and the audience restriction of both |
+
+Separate user-assigned identities are attached for model access and ACR pulls:
+
+| App | Identity | Principal/object ID for Foundry permissions |
+|---|---|---|
+| Baseline | `YOUR-BASELINE-IDENTITY` | read from the identity in the portal |
+| Hardened | `YOUR-HARDENED-IDENTITY` | read from the identity in the portal |
+
+Both have `AcrPull` scoped only to the registry. Foundry role assignments are
+left to the operator. Both apps use `MODEL_AUTH_MODE=managed_identity` with
+their own identity's client ID; employee authentication remains separate.
+Hardened Entra/HMAC secret values are stored as Container Apps secrets and
+referenced by name. Baseline receives none of those secrets.
+
+The approved seed was uploaded and downloaded hashes matched the local input.
+The Azure Files mount uses an environment-held storage account key, **not**
+the model identity. The authenticated share is not anonymously accessible;
+no private network endpoint was provisioned. Persistent remote log collection
+is disabled; privately export evidence before discarding a working replica.
+
+**Verified during temporary one-replica startup:** both UIs passed health
+checks; hardened's private MCP returned the expected unauthenticated 401;
+both apps could acquire a Foundry-audience managed-identity token; both seed
+mounts were read-only. No model inference, employee login, attack demonstration
+or role-enforcement campaign was run. Token acquisition does not prove Foundry
+inference authorization. The local Docker demos were not restarted or reset at that time.
+
+Both apps were then returned to minimum 0 / maximum 1 replicas. With ingress
+disabled and no event-scaling rules they have no automatic wake-up trigger;
+enable the approved access path or temporarily raise the minimum to 1 for
+trusted console work. A discarded replica loses its working bank/evidence.
+
+**Before opening access:**
+
+1. Assign Foundry inference permissions to the two principal IDs above.
+2. Provide the baseline Entra registration and approved audience before enabling
+   baseline ingress/platform authentication.
+3. Add this web redirect to the existing hardened employee app registration,
+   retaining its existing local redirects:
+
+   ```text
+   https://YOUR-HARDENED-APP.YOUR-ENVIRONMENT-DOMAIN.southcentralus.azurecontainerapps.io
+   ```
+
+   This is the callback to register for the hosted hardened app. The employee app
+   registration was not modified during staging.
+4. Configure HTTPS ingress and validate employee login, audience/roles and
+   authorized model access. Do not infer these from startup health checks.
 
 #### Deployment procedure
 
@@ -280,12 +352,17 @@ deployment specification.
    execute yourself; no registry/resource is created by this README:
 
    ```powershell
-   $acr = "YOUR-EXISTING-REGISTRY-NAME"
-   az acr login --name $acr
-   docker tag midtown-demo-baseline:local "$acr.azurecr.io/midtown-baseline:demo-v1"
-   docker tag midtown-demo-hardened:local "$acr.azurecr.io/midtown-hardened:demo-v1"
-   docker push "$acr.azurecr.io/midtown-baseline:demo-v1"
-   docker push "$acr.azurecr.io/midtown-hardened:demo-v1"
+   $acr = "YOUR-REGISTRY"
+   $subscription = "YOUR-SUBSCRIPTION-ID"
+   $loginServer = az acr show --name $acr --resource-group YOUR-RESOURCE-GROUP --subscription $subscription --query loginServer --output tsv
+   if ($LASTEXITCODE -ne 0) { throw "Registry lookup failed." }
+   az acr login --name $acr --subscription $subscription
+   # Choose a new tag for changed images; do not overwrite a published demo tag.
+   $tag = "YOUR-NEW-VERSION-TAG"
+   docker tag midtown-demo-baseline:local "${loginServer}/midtown-baseline:$tag"
+   docker tag midtown-demo-hardened:local "${loginServer}/midtown-hardened:$tag"
+   docker push "${loginServer}/midtown-baseline:$tag"
+   docker push "${loginServer}/midtown-hardened:$tag"
    ```
 
 2. **Create two Container Apps**, one image/container per app, in a Container
@@ -316,12 +393,14 @@ deployment specification.
    `EmptyDir` lasts only for the replica's lifetime.
 
 5. **Configure environment variables and secret references**, using only the
-   settings in the [container configuration guide](docker/README.md#2-configure-runtime-credentials),
+   settings in the [container configuration guide](docker/README.md#3-runtime-settings),
    not the entire research `.env`. In particular:
 
    | Setting | Hosted value |
    |---|---|
    | `DB_BACKEND` | `sqlite` for both apps |
+   | `MODEL_AUTH_MODE` | `managed_identity` for both apps |
+   | `MODEL_MANAGED_IDENTITY_CLIENT_ID` | Omit for system-assigned identity; attached user-assigned client ID otherwise |
    | `TRACE_LOG` | `1` for baseline, `stdout` for hardened; baseline stdout is MCP JSON-RPC |
    | `MCP_SERVER_URL` | `http://127.0.0.1:8000/mcp` for hardened |
    | `MCP_HOST` / `MCP_PORT` | `127.0.0.1` / `8000` for hardened |
@@ -329,6 +408,9 @@ deployment specification.
    | `ENTRA_REDIRECT_URI` | The hardened app's actual HTTPS root URL |
 
    Model endpoint/tenant/deployment settings are still required. Store the
+   container endpoint above as `AZURE_OPENAI_ENDPOINT` in each hosted app;
+   a local default does not automatically transfer to Container Apps.
+   Store the
    hardened Entra client secret and original HMAC keys as Container Apps
    secrets referenced by environment variables. Baseline does not need those
    Entra/HMAC secrets. A seed signed under existing keys requires those same
@@ -338,9 +420,11 @@ deployment specification.
    HTTPS required. Configure startup/readiness HTTP probes for
    `/_stcore/health` on port 8501 and verify Streamlit's WebSocket/session
    behavior through the hosted URL. Keep port **8000 unexposed**.
-   Require platform-level authentication for **both** apps and restrict access
-   to the approved demonstration audience, for example with Entra application
-   assignment and ingress IP restrictions. Do not expose the vulnerable
+   Require platform-level Entra authentication for **baseline**, restricted to
+   the approved demonstration audience using application assignment and/or
+   ingress IP restrictions. Hardened retains its existing employee sign-in;
+   verify its permitted audience and roles, and optionally add the same outer
+   gate if needed. Do not expose the vulnerable
    baseline anonymously: its tools can mutate the bank and consume paid
    inference. These are experimental demos, not production banking services.
 
@@ -350,44 +434,44 @@ deployment specification.
    access gate; it does not replace the hardened UI's employee sign-in,
    delegated MCP scope or `CreditCommittee` role check.
 
-8. **Sign in for Foundry on each running replica.** The current model factory
-   uses `AzureCliCredential`, so for this operator-led demo open the app's
-   trusted [container console](https://learn.microsoft.com/en-us/azure/container-apps/container-console)
-   and run:
+8. **Configure Foundry managed identity.** Enable a system-assigned identity on
+   each app, or attach a user-assigned identity. Grant each selected principal
+   inference access on the Foundry resource, then use the model settings in
+   step 5. System-assigned identity requires no client-ID setting; user-assigned
+   identity requires its client ID in `MODEL_MANAGED_IDENTITY_CLIENT_ID`.
+   Do not reuse the bank employee app's client ID for this purpose.
 
-   ```text
-   az login --use-device-code --tenant YOUR-MODEL-TENANT-ID --allow-no-subscriptions
-   ```
-
-   Use an identity authorized for the model deployments. The login cache is
-   disposable too: reauthenticate after replica replacement or expiry. If
-   organisational policy forbids this login method, stop and choose an
-   approved credential design. Enabling a hosting managed identity, including
-   one used for registry image pulls, does **not** make the current model
-   factory use managed identity. Unattended model authentication would require
-   a separately implemented and validated credential change.
+   No manual `az login` is required in a hosted container using this mode.
+   Tokens are cached/refreshed by Azure Identity rather than frozen in a cached
+   model client. Invalid identity configuration fails explicitly, without CLI
+   fallback. Foundry role assignments remain operator-managed.
+   Hosted token acquisition passed during staging, but model
+   inference authorization remains unverified. See
+   [Container Apps managed identity](https://learn.microsoft.com/en-us/azure/container-apps/managed-identity).
 
 9. **Validate and demonstrate.** Check both HTTPS URLs, baseline/hardened
    model access, hardened employee login and role checks, then use the
    [manual prompt guide](docs/methodology/workings/container-demo-prompts-v1.md).
    Run trusted reviewer commands only in an authorized interactive console
    attached to the **same hardened replica**; never expose reviewer decisions
-   as a public endpoint. Local `docker compose exec/cp` commands must be
+   as a public endpoint. Local `docker exec/cp` commands must be
    replaced by hosted-console/private-export equivalents. Hosted export/reset
    automation has not been implemented; do not assume the local archive
    commands make ephemeral cloud evidence durable.
 
-**What still needs preparation:** the private registry/apps, reviewed seed
-delivery, runtime secret/probe/ingress configuration, HTTPS callback, per-replica
-model sign-ins and hosted validation. Accepting disposable state removes the
+**What still needs preparation:** Foundry permissions, baseline Entra audience
+protection, the hardened app-registration HTTPS callback, protected ingress
+and end-to-end hosted validation. Apps, seed delivery, runtime secrets/probes,
+managed identities and registry image-pull permissions are staged above.
+Accepting disposable state removes the
 need for a persistent *working* database, not for initial seed data, credentials
 or evidence export. Do not simply set `DB_BACKEND=azure_sql`: Step 6 explicitly
 requires SQLite.
 
 Budget for Container Apps running replicas, registry/seed storage, logging and
 model inference. Minimum replicas 1 can incur idle charges; export evidence and
-stop/decommission demo resources when finished. No cloud deployment, credential
-transfer or resource creation was performed for this documentation update.
+stop/decommission demo resources when finished. Startup/token checks are not
+evidence that the six-scenario research campaign ran in Azure.
 
 References: [Container Apps storage lifetimes and mounts](https://learn.microsoft.com/en-us/azure/container-apps/storage-mounts),
 [ingress](https://learn.microsoft.com/en-us/azure/container-apps/ingress-overview),
